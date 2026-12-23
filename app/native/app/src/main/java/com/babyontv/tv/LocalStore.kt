@@ -117,7 +117,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "babyontv.db", nu
             .put("version", 1)
         val saved = try { JSONObject(get("config", "{}")) } catch (e: Exception) { JSONObject() }
         saved.keys().forEach { defaults.put(it, saved.get(it)) }
-        defaults.put("theme", when (defaults.optString("theme")) { "light", "daylight" -> "light"; "system" -> "system"; else -> if (BuildConfig.FLAVOR == "tv") "dark" else "system" })
+        defaults.put("theme", when (defaults.optString("theme")) { "light", "daylight" -> "light"; "dark" -> "dark"; "system" -> "system"; else -> if (BuildConfig.FLAVOR == "tv") "dark" else "system" })
         val timePattern = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
         val validStart = timePattern.matches(defaults.optString("windowStart"))
         val validEnd = timePattern.matches(defaults.optString("windowEnd"))
@@ -143,7 +143,11 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "babyontv.db", nu
         val to = minutes(end) ?: 20 * 60
         val chars = CharArray(48) { index ->
             val minute = index * 30
-            val on = allDay || if (from < to) minute in from until to else minute >= from || minute < to
+            val on = allDay || when {
+                from == to -> false
+                from < to -> minute in from until to
+                else -> minute >= from || minute < to
+            }
             if (on) '1' else '0'
         }
         val day = String(chars)
@@ -163,6 +167,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "babyontv.db", nu
         return out
     }
 
+    @Synchronized
     fun saveConfig(input: JSONObject): JSONObject {
         val next = config()
         val ranges = mapOf("dailyMinutes" to 1..480, "dailyFreeMinutes" to 0..120, "sessionMinutes" to 1..120,
@@ -220,6 +225,8 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "babyontv.db", nu
         if (input.has("weekSlots")) {
             val clean = normalizeWeek(input.optJSONArray("weekSlots")) ?: throw IllegalArgumentException("可用时段格式不正确")
             next.put("weekSlots", clean)
+        } else if (input.has("allDay") || input.has("windowStart") || input.has("windowEnd")) {
+            next.put("weekSlots", weekFromWindow(next.optBoolean("allDay"), next.optString("windowStart"), next.optString("windowEnd")))
         }
         if (input.has("holidayMode")) {
             require(input.getString("holidayMode") in listOf("sunday", "normal")) { "未知的节假日规则" }

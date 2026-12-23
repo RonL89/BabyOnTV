@@ -37,12 +37,8 @@ class LearningEngine(private val store: LocalStore) {
         return list.takeIf { days -> days.all { it.length == 48 && it.all { ch -> ch == '0' || ch == '1' } } }
     }
 
-    /** 周一 = 0 … 周日 = 6；法定节假日可以按周日安排 */
+    /** 周一 = 0 … 周日 = 6 */
     private fun dayIndex(config: JSONObject, cal: Calendar): Int {
-        if (config.optString("holidayMode", "sunday") == "sunday") {
-            val holiday = try { HolidayService.isHoliday(DeviceRuntime.appContext, cal) } catch (_: Throwable) { false }
-            if (holiday) return 6
-        }
         return (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
     }
 
@@ -192,10 +188,12 @@ class LearningEngine(private val store: LocalStore) {
         // 每日默认免费时长：先消耗，耗完才扣答题奖励
         val freeQuotaNow = number("free_quota_ms")
         if (freeQuotaNow > 0) {
-            val freeConsumed = milliseconds.coerceIn(0, freeQuotaNow)
+            val freeConsumed = milliseconds.coerceIn(0, 5000).coerceAtMost(freeQuotaNow)
             put("free_quota_ms", freeQuotaNow - freeConsumed)
             put("used_ms", number("used_ms") + freeConsumed)
-            flushUsage(); return
+            pendingUsageMs += freeConsumed
+            if (pendingUsageMs >= 30000 || freeQuotaNow - freeConsumed <= 0) flushUsage()
+            return
         }
         val amount = min(milliseconds.coerceIn(0, 5000), min(number("credit_ms"),
             (store.config().getLong("dailyMinutes") * 60000 - number("used_ms")).coerceAtLeast(0)))

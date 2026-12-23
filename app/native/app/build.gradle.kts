@@ -89,7 +89,6 @@ val syncWebAssets by tasks.registering(Sync::class) {
     from(File(repoRoot, "admin")) { into("admin") }
     from(File(repoRoot, "data/seed.json")) { rename { "questions.json" } }
     from(File(repoRoot, "data/audio")) { into("audio") }
-    from(File(repoRoot, "data/holidays")) { into("holidays") }
     into(layout.projectDirectory.dir("src/main/assets"))
 }
 

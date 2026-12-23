@@ -13,7 +13,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -58,19 +57,15 @@
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
 
         <activity
-            android:name=".UpdateActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|navigation"
-            android:excludeFromRecents="true"
-            android:launchMode="singleInstance"
-            android:screenOrientation="unspecified"
-            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
-
-        <activity
             android:name=".OnboardingActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|navigation"
             android:screenOrientation="unspecified" />
 
-        <activity android:name=".ParentActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".ParentActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|navigation"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".SettingsActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|navigation"
@@ -98,23 +93,6 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
-
-        <provider
-            android:name=".ApkProvider"
-            android:authorities="${applicationId}.apk"
-            android:exported="false"
-            android:grantUriPermissions="true" />
-
-        <receiver
-            android:name=".UninstallGuard"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_DEVICE_ADMIN">
-            <meta-data android:name="android.app.device_admin" android:resource="@xml/device_admin" />
-            <intent-filter>
-                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
-            </intent-filter>
-        </receiver>
 
         <service
             android:name=".Watchdog"

@@ -4,53 +4,89 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
+import android.view.Gravity
+import android.view.KeyEvent
 import android.webkit.WebView
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
 
+/**
+ * 家长验证与原生「家长中心」。
+ *
+ * - 电视端：大按钮横排，支持遥控器方向键 + 确定键一键操作（不裁切聚焦缩放描边）。
+ * - 手机 / 竖屏平板端：自动切换为 2 列网格排版，按钮文字清晰不挤压。
+ * - 使用显式页面状态机（AUTH / CHANGE_PWD / HUB / WEB），返回键与生命周期行为准确无闪烁。
+ */
 class ParentActivity : Activity() {
+    private enum class Page { NONE, AUTH, CHANGE_PWD, HUB, WEB }
+
     private var verified = false
+    private var page = Page.NONE
     private var web: WebView? = null
+    private var stoppedAt = 0L
+    private var statusRefresh: (() -> Unit)? = null
     private val tv get() = DeviceBridge.isTv(this)
+    private val narrow get() = !tv && resources.configuration.screenWidthDp < 720
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DeviceRuntime.ensure(this)
+        if (tv) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         if (AdminAuth.configured(this) && AdminAuth.recentlyVerified()) {
             verified = true
-            // 从「权限与设置」页过来时直接进管理面板
-            if (intent.getBooleanExtra("openAdmin", false)) adminPanel() else connection()
-        } else form(!AdminAuth.configured(this))
+            showHub()
+        } else {
+            form(!AdminAuth.configured(this))
+        }
     }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     fun changePassword() = form(true, true)
 
-    private fun form(setup: Boolean, changing: Boolean = false) {
-        val tv = DeviceBridge.isTv(this)
-        val content = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            gravity = if (tv) android.view.Gravity.CENTER_HORIZONTAL else android.view.Gravity.NO_GRAVITY
-            setPadding(dp(24), dp(if (tv) 28 else 40), dp(24), dp(32))
-            setBackgroundColor(TvUi.background(this@ParentActivity))
+    private fun hideIme() {
+        currentFocus?.let {
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .hideSoftInputFromWindow(it.windowToken, 0)
         }
-        val column = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
-        content.addView(column, android.widget.LinearLayout.LayoutParams(if (tv) dp(520) else -1, -2))
-        fun text(value: String, size: Float, color: Int = TvUi.foreground(this)) = android.widget.TextView(this).apply {
+    }
+
+    private fun destroyWeb() {
+        web?.destroy()
+        web = null
+    }
+
+    private fun form(setup: Boolean, changing: Boolean = false) {
+        destroyWeb()
+        statusRefresh = null
+        page = if (changing) Page.CHANGE_PWD else Page.AUTH
+        val p = TvUi.palette(this)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (tv) Gravity.CENTER_HORIZONTAL else Gravity.NO_GRAVITY
+            setPadding(dp(24), dp(if (tv) 28 else 40), dp(24), dp(32))
+            setBackgroundColor(p.bg)
+        }
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(column, LinearLayout.LayoutParams(if (tv) dp(520) else -1, -2))
+        fun text(value: String, size: Float, color: Int = p.text) = TextView(this).apply {
             text = value; textSize = size; setTextColor(color); setPadding(0, dp(8), 0, dp(8))
         }
         column.addView(text(if (changing) "修改管理密码" else if (setup) "设置管理密码" else "家长验证", if (tv) 32f else 28f).apply { paint.isFakeBoldText = true })
-        column.addView(text(if (setup) "请设置 6–64 位密码。再次连接、打开管理面板和 API 都需要验证。" else "请输入管理密码", 15f, TvUi.muted(this)))
+        column.addView(text(if (setup) "请设置 6–64 位密码，进入家长中心或手机扫码管理都需要验证。" else "请输入管理密码", 15f, p.text2))
         val secret = android.widget.EditText(this).apply {
             hint = if (changing) "新密码" else "管理密码"
-            // 注意顺序：isSingleLine 内部会重设 inputType，必须放在最前面，
-            // 否则密码类型和遮罩都会被清掉，密码就明文显示了
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_NEXT or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
             TvUi.field(this)
         }
-        column.addView(secret, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        column.addView(secret, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         val confirm = android.widget.EditText(this).apply {
             hint = "再次输入密码"
             isSingleLine = true
@@ -59,10 +95,10 @@ class ParentActivity : Activity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
             TvUi.field(this)
         }
-        if (setup) column.addView(confirm, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-        val error = text("", 14f, TvUi.palette(this).warn)
+        if (setup) column.addView(confirm, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        val error = text("", 14f, p.warn)
         column.addView(error)
-        lateinit var submit: android.widget.Button
+        lateinit var submit: Button
         fun go() {
             if (!submit.isEnabled) return
             val value = secret.text.toString()
@@ -70,13 +106,22 @@ class ParentActivity : Activity() {
                 if (value.length !in 6..64 || value != confirm.text.toString()) {
                     error.text = "密码需要 6–64 位，两次输入须一致"; return
                 }
-                AdminAuth.setPassword(this, value)
-                AdminAuth.markVerified()
-                if (!Prefs.onboarded(this)) {
-                    startActivity(Intent(this, OnboardingActivity::class.java)); finish(); return
-                }
-                verified = true
-                connection()
+                submit.isEnabled = false
+                submit.text = "正在保存…"
+                error.text = ""
+                Thread {
+                    AdminAuth.setPassword(this, value)
+                    AdminAuth.markVerified()
+                    runOnUiThread {
+                        if (isFinishing) return@runOnUiThread
+                        if (!Prefs.onboarded(this)) {
+                            startActivity(Intent(this, OnboardingActivity::class.java)); finish(); return@runOnUiThread
+                        }
+                        verified = true
+                        Toast.makeText(this, "管理密码已保存", Toast.LENGTH_SHORT).show()
+                        showHub()
+                    }
+                }.start()
             } else {
                 submit.isEnabled = false
                 submit.text = "正在验证…"
@@ -86,56 +131,283 @@ class ParentActivity : Activity() {
                     runOnUiThread {
                         if (isFinishing) return@runOnUiThread
                         submit.isEnabled = true
-                        submit.text = "验证并打开连接页"
-                        if (ok) { AdminAuth.markVerified(); verified = true; connection() }
+                        submit.text = "验证并进入家长中心"
+                        if (ok) { AdminAuth.markVerified(); verified = true; showHub() }
                         else { error.text = "密码错误，连续错误 5 次后需等待一分钟"; secret.setText(""); secret.requestFocus() }
                     }
                 }.start()
             }
         }
-        submit = TvUi.button(this, if (setup) "保存密码" else "验证并打开连接页", true) { go() }
-        column.addView(submit, android.widget.LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(4) })
+        submit = TvUi.button(this, if (setup) "保存密码" else "验证并进入家长中心", true) { go() }
+        column.addView(submit, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(4) })
         (if (setup) confirm else secret).setOnEditorActionListener { _, _, _ -> go(); true }
-        if (!setup || changing) column.addView(TvUi.button(this, if (changing) "取消" else "返回答题") {
-            if (changing) connection() else { startActivity(Intent(this, MainActivity::class.java)); finish() }
-        }, android.widget.LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(12) })
-        // 电视端：原生入口进入「权限与设置」与「打开管理面板」
-        if (tv) {
-            column.addView(TvUi.button(this, "权限与设置") { startActivity(Intent(this, SettingsActivity::class.java)) },
-                android.widget.LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(12) })
-            column.addView(TvUi.button(this, "打开管理面板") { adminPanel() },
-                android.widget.LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(12) })
+        if (!setup || changing) {
+            column.addView(TvUi.button(this, if (changing) "取消" else "返回答题") {
+                if (changing) showHub() else { AdminAuth.clearVerified(); startActivity(Intent(this, MainActivity::class.java)); finish() }
+            }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(12) })
         }
-        if (setup && !changing) column.addView(text(if (tv) "之后在学习页最上方连续短按遥控器 ↑ 5 次，可重新打开此入口。" else "之后在学习页连续点击左上角标题 5 次，可重新打开此入口。", 14f, TvUi.muted(this)))
-        setContentView(android.widget.ScrollView(this).apply { isFillViewport = true; setBackgroundColor(TvUi.background(this@ParentActivity)); addView(content) })
+        if (setup && !changing) {
+            column.addView(text(if (tv) "之后在学习页最上方连续短按遥控器 ↑ 5 次，可重新打开家长中心。" else "之后在学习页点右上角「家长」按钮，可重新打开家长中心。", 14f, p.text2))
+        }
+        setContentView(ScrollView(this).apply { isFillViewport = true; setBackgroundColor(p.bg); addView(content) })
         secret.requestFocus()
     }
 
-    private fun connection() {
-        // 权限设置 / 修改密码 / 返回答题都放在网页里，方便遥控器在同一个页面里移动焦点
-        currentFocus?.let { (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(it.windowToken, 0) }
-        showPage(Prefs.localBase(this) + "#/pair")
-    }
+    /** 原生大按钮「家长中心」：TV 横排大按钮、手机/窄屏平板 2 列网格自适应 */
+    private fun showHub() {
+        hideIme()
+        destroyWeb()
+        page = Page.HUB
+        val p = TvUi.palette(this)
+        val padH = dp(if (tv) 76 else 18)
+        val padV = dp(if (tv) 32 else 24)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setBackgroundColor(p.bg)
+            setPadding(padH, padV, padH, padV + dp(8))
+        }
 
-    /**
-     * 电视端直接在 WebView 里打开家长管理面板（/admin/ 与学习页同源，WebShell 放行）。
-     * 面板自带遥控器焦点导航；登录需要输入管理密码，遥控器可呼出系统输入法。
-     */
-    private fun adminPanel() {
-        showPage(Prefs.localBase(this) + "admin/")
+        // 顶部标题与实时状态
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(TvUi.text(this, "家长中心", if (tv) 30f else 24f, p.text, true),
+            LinearLayout.LayoutParams(0, -2, 1f))
+        titleRow.addView(TvUi.text(this, "v${BuildConfig.VERSION_NAME}", if (tv) 14f else 12f, p.text3))
+        root.addView(titleRow)
+
+        val statusLine = TvUi.text(this, "", if (tv) 16f else 14f, p.text2)
+        root.addView(statusLine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(12) })
+
+        fun refreshStatus() {
+            val st = DeviceRuntime.learning.status()
+            val cfg = DeviceRuntime.store.config()
+            val today = DeviceRuntime.store.todayStats()
+            val usedMin = Math.round(today.optDouble("usedMinutes", st.optDouble("usedMinutes", 0.0))).toInt()
+            val dailyMin = cfg.optInt("dailyMinutes", 40)
+            val remSec = st.optLong("remainingSeconds", 0) + st.optLong("freeQuotaSeconds", 0)
+            val remMin = (remSec + 59) / 60
+            val stateLabel = when {
+                st.optBoolean("free") -> "当前：已临时放行"
+                st.optString("reason") == "locked" -> "当前：已手动锁定"
+                st.optString("reason") == "quota" -> "当前：今日时长已用完"
+                st.optString("reason") == "schedule" -> "当前：非允许观看时段"
+                st.optString("reason") == "rounds" -> "当前：今日任务已完成"
+                remMin > 0 -> "当前：可观看（剩余约 $remMin 分钟）"
+                else -> "当前：等待答题解锁"
+            }
+            val limitStr = if (dailyMin >= 480) "不限" else "${dailyMin} 分钟"
+            statusLine.text = "$stateLabel  ·  今日已用 $usedMin / $limitStr  ·  已答 ${today.optInt("answered", 0)} 题"
+        }
+        statusRefresh = ::refreshStatus
+
+        fun sectionTitle(label: String) {
+            root.addView(TvUi.text(this, label, if (tv) 14f else 13f, p.text3, true),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14); bottomMargin = dp(8) })
+        }
+
+        // 自适应按钮组：TV/宽屏一行排开；窄屏手机自动 2 列网格；TV 多按钮行自动收紧内边距防 720p 裁字
+        fun addButtonGroup(buttons: List<Button>, tvHeightDp: Int) {
+            val cols = if (narrow) 2 else buttons.size
+            val gap = dp(10)
+            val denseTv = tv && cols >= 4
+            var i = 0
+            while (i < buttons.size) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    clipChildren = false
+                    clipToPadding = false
+                    if (tv) setPadding(dp(8), dp(4), dp(8), dp(4))
+                }
+                for (c in 0 until cols) {
+                    val idx = i + c
+                    if (idx < buttons.size) {
+                        val b = buttons[idx]
+                        if (narrow) {
+                            b.setPadding(dp(12), dp(12), dp(12), dp(12))
+                            b.textSize = 14f
+                            b.minHeight = dp(46)
+                        } else if (denseTv) {
+                            b.setPadding(dp(10), dp(10), dp(10), dp(10))
+                            b.textSize = 16f
+                            b.minHeight = dp(tvHeightDp)
+                        }
+                        row.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                            if (c > 0) leftMargin = gap
+                        })
+                    } else {
+                        row.addView(android.view.View(this), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                            if (c > 0) leftMargin = gap
+                        })
+                    }
+                }
+                root.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                    if (i > 0) topMargin = gap
+                })
+                i += cols
+            }
+        }
+
+        // 1. 一键管控
+        sectionTitle("一键管控")
+        fun doRemote(action: String, minutes: Int, tip: String) {
+            DeviceRuntime.learning.remote(action, minutes, "tv_parent_hub")
+            GateService.refreshNow()
+            refreshStatus()
+            Toast.makeText(this, tip, Toast.LENGTH_SHORT).show()
+        }
+        val firstBtn = TvUi.button(this, "解锁 30 分", true) { doRemote("unlock", 30, "已临时解锁 30 分钟") }
+        addButtonGroup(listOf(
+            firstBtn,
+            TvUi.button(this, "解锁 60 分", false) { doRemote("unlock", 60, "已临时解锁 60 分钟") },
+            TvUi.button(this, "立即锁定", false) { doRemote("lock", 0, "已立即锁定") },
+            TvUi.button(this, "恢复规则", false) { doRemote("cancel", 0, "已恢复默认规则") },
+            TvUi.button(this, "关闭管控", false) { doRemote("indefinite", 0, "已暂时关闭管控") }
+        ), 54)
+
+        // 2. 启用科目（识字 / 英语 / 书写）
+        sectionTitle("启用科目（点击切换，至少保留 1 科）")
+        val allSubjects = listOf("识字", "英语", "书写")
+        val subjectBtns = mutableMapOf<String, Button>()
+
+        fun currentSubjects(): MutableSet<String> {
+            val arr = DeviceRuntime.store.config().optJSONArray("quizSubjects")
+            if (arr == null || arr.length() == 0) return allSubjects.toMutableSet()
+            val set = mutableSetOf<String>()
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let { set.add(it) }
+            return if (set.isEmpty()) allSubjects.toMutableSet() else set
+        }
+
+        fun refreshSubjects() {
+            val active = currentSubjects()
+            allSubjects.forEach { subj ->
+                val on = subj in active
+                subjectBtns[subj]?.text = if (on) "✓ $subj" else "$subj（关）"
+                subjectBtns[subj]?.alpha = if (on) 1f else 0.55f
+            }
+        }
+
+        val subjList = allSubjects.map { subj ->
+            TvUi.button(this, subj, false) {
+                val active = currentSubjects()
+                if (subj in active) {
+                    if (active.size <= 1) {
+                        Toast.makeText(this, "至少保留一个科目", Toast.LENGTH_SHORT).show()
+                        return@button
+                    }
+                    active.remove(subj)
+                } else {
+                    active.add(subj)
+                }
+                val nextArr = JSONArray()
+                allSubjects.filter { it in active }.forEach { nextArr.put(it) }
+                DeviceRuntime.store.saveConfig(JSONObject().put("quizSubjects", nextArr))
+                refreshSubjects()
+            }.also { subjectBtns[subj] = it }
+        }
+        addButtonGroup(subjList, 50)
+        refreshSubjects()
+
+        // 3. 常用规则（点击直接循环切换）
+        sectionTitle("常用规则（点击切换）")
+        lateinit var btnTts: Button
+        lateinit var btnCount: Button
+        lateinit var btnSession: Button
+        lateinit var btnDaily: Button
+
+        fun refreshRules() {
+            val c = DeviceRuntime.store.config()
+            val tts = c.optBoolean("ttsEnabled", true)
+            val qCount = c.optInt("questionsPerRound", 5)
+            val sess = c.optInt("sessionMinutes", 10)
+            val daily = c.optInt("dailyMinutes", 40)
+            btnTts.text = "读题：${if (tts) "开" else "关"}"
+            btnCount.text = "每组：$qCount 题"
+            btnSession.text = "解锁：$sess 分"
+            btnDaily.text = "上限：${if (daily >= 480) "不限" else "${daily}分"}"
+            refreshStatus()
+        }
+
+        fun cycleInt(key: String, choices: List<Int>, fallback: Int) {
+            val cur = DeviceRuntime.store.config().optInt(key, fallback)
+            val idx = choices.indexOf(cur)
+            val next = choices[(idx + 1) % choices.size]
+            DeviceRuntime.store.saveConfig(JSONObject().put(key, next))
+            refreshRules()
+        }
+
+        btnTts = TvUi.button(this, "", false) {
+            val cur = DeviceRuntime.store.config().optBoolean("ttsEnabled", true)
+            DeviceRuntime.store.saveConfig(JSONObject().put("ttsEnabled", !cur))
+            refreshRules()
+        }
+        btnCount = TvUi.button(this, "", false) { cycleInt("questionsPerRound", listOf(3, 5, 8, 10), 5) }
+        btnSession = TvUi.button(this, "", false) { cycleInt("sessionMinutes", listOf(10, 15, 20, 30, 45, 60), 10) }
+        btnDaily = TvUi.button(this, "", false) { cycleInt("dailyMinutes", listOf(30, 40, 60, 90, 120, 480), 40) }
+        addButtonGroup(listOf(btnTts, btnCount, btnSession, btnDaily), 54)
+        refreshRules()
+
+        // 4. 设备与管理
+        sectionTitle("设备与管理")
+        addButtonGroup(listOf(
+            TvUi.button(this, "权限与设置", false) { startActivity(Intent(this, SettingsActivity::class.java)) },
+            TvUi.button(this, "手机扫码管理", false) { showPage(Prefs.localBase(this) + "#/pair") },
+            TvUi.button(this, "修改管理密码", false) { form(true, true) },
+            TvUi.button(this, "返回答题", false) {
+                AdminAuth.clearVerified()
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                finish()
+            }
+        ), 54)
+
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            clipChildren = false
+            clipToPadding = false
+            setBackgroundColor(p.bg)
+            addView(root)
+        })
+        firstBtn.requestFocus()
     }
 
     private fun showPage(url: String) {
-        currentFocus?.let { (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(it.windowToken, 0) }
-        web?.destroy()
-        web = WebShell(this).create(url).also {
-            it.addJavascriptInterface(DeviceBridge(this, true, it), "BOTVNative")
+        hideIme()
+        destroyWeb()
+        statusRefresh = null
+        page = Page.WEB
+        val created = WebView(this).apply {
+            WebShell.configureSettings(this, this@ParentActivity)
+            addJavascriptInterface(DeviceBridge(this@ParentActivity, true, this), "BOTVNative")
         }
-        setContentView(web)
-        web?.requestFocus()
+        web = created
+        setContentView(created)
+        created.loadUrl(url)
+        created.requestFocus()
     }
 
-    private var stoppedAt = 0L
+    private fun handleBack(): Boolean {
+        if ((page == Page.WEB || page == Page.CHANGE_PWD) && verified) {
+            showHub()
+            return true
+        }
+        if (page == Page.HUB) {
+            AdminAuth.clearVerified()
+        }
+        return false
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && handleBack()) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (!handleBack()) super.onBackPressed()
+    }
 
     override fun onStop() {
         super.onStop()
@@ -144,16 +416,18 @@ class ParentActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        // 去系统权限页转一圈回来不用重新输密码；离开超过 1 分钟才重新验证
-        if (verified && stoppedAt > 0 && android.os.SystemClock.elapsedRealtime() - stoppedAt > 60000) {
+        // 从系统权限页返回时，只要仍在 2 分钟免密窗口内就无需重输密码；超时才重新验证
+        if (verified && stoppedAt > 0 && !AdminAuth.recentlyVerified() && android.os.SystemClock.elapsedRealtime() - stoppedAt > 60000) {
             verified = false
-            web?.destroy(); web = null
+            destroyWeb()
             form(false)
+        } else if (page == Page.HUB) {
+            statusRefresh?.invoke()
         }
     }
 
     override fun onDestroy() {
-        web?.destroy(); web = null
+        destroyWeb()
         super.onDestroy()
     }
 }

@@ -37,15 +37,6 @@ object PermissionIntents {
         } else openAppDetails(activity)
     }
 
-    fun openDeviceAdmin(activity: Activity) {
-        if (UninstallGuard.active(activity)) launch(activity, Settings.ACTION_SECURITY_SETTINGS)
-        else try {
-            activity.startActivity(UninstallGuard.requestIntent(activity))
-        } catch (_: Exception) {
-            Toast.makeText(activity, "这台设备不支持设备管理应用，无法开启防卸载", Toast.LENGTH_LONG).show()
-        }
-    }
-
     fun openAppDetails(activity: Activity) =
         launch(activity, Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageSpecific = true)
 
@@ -56,7 +47,6 @@ object PermissionIntents {
             "accessibility" -> openAccessibility(activity)
             "usage" -> openUsageAccess(activity)
             "battery" -> openBatteryExemption(activity)
-            "uninstall" -> openDeviceAdmin(activity)
             "details" -> openAppDetails(activity)
             else -> openAppDetails(activity)
         }

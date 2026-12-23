@@ -8,11 +8,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import java.util.Locale
 
 /** 悬浮 WebView 门禁：学习页可以显示在受控应用上方。悬浮窗或无障碍窗口二选一。 */
 class GateOverlay(
@@ -73,9 +75,10 @@ class GateOverlay(
         val view = web ?: return
         if (attached) {
             AudioPlayer.stop()
+            DeviceBridge.stopFallbackSpeech()
             try { manager.removeViewImmediate(view) } catch (_: Exception) { }
         }
-        if (attached && !InputSupport.active) MediaPause.release(context)
+        if (attached) MediaPause.release(context)
         attached = false
     }
 
@@ -101,6 +104,7 @@ class GateOverlay(
         MediaPause.release(context)
         web = null
         currentReason = ""
+        DeviceBridge.stopFallbackSpeech()
         view.destroy()
     }
 
@@ -112,20 +116,15 @@ class GateOverlay(
         @JavascriptInterface fun stopAudio() {
             handler.post { AudioPlayer.stop() }
         }
+        @JavascriptInterface fun readAloud(text: String) {
+            if (text.isBlank()) return
+            handler.post { DeviceBridge.speakFallback(context.applicationContext, text) }
+        }
+        @JavascriptInterface fun stopReading() {
+            handler.post { DeviceBridge.stopFallbackSpeech() }
+        }
         @JavascriptInterface fun deviceInfo(): String = org.json.JSONObject()
             .put("platform", if (DeviceBridge.isTv(context)) "android-tv" else "android").put("night", TvUi.systemNight(context)).toString()
-        @JavascriptInterface fun answerInput(voice: Boolean) {
-            handler.post {
-                web?.let { InputSupport.open(context, it, voice) }
-                if (InputSupport.active) suspend()
-            }
-        }
-        @JavascriptInterface fun answerText(draft: String, prompt: String) {
-            handler.post {
-                web?.let { InputSupport.openText(context, it, draft, prompt) }
-                if (InputSupport.active) suspend()
-            }
-        }
         @JavascriptInterface fun resumePrevious() {
             handler.post {
                 val target = GateService.rememberedActive()
@@ -147,7 +146,6 @@ class GateOverlay(
                 hide()
             }
         }
-        @JavascriptInterface fun updateInfo(): String = ""
         @JavascriptInterface fun openParent() {
             handler.post {
                 GateService.hideGates()
@@ -157,7 +155,7 @@ class GateOverlay(
         }
         @JavascriptInterface fun exitToLauncher() {
             val status = DeviceRuntime.learning.status()
-            if (status.getString("reason").isNotEmpty() || (status.optLong("remainingSeconds") <= 0 && !status.optBoolean("free"))) return
+            if (status.getString("reason").isNotEmpty() || (status.optLong("remainingSeconds") <= 0 && status.optLong("freeQuotaSeconds") <= 0 && !status.optBoolean("free"))) return
             handler.post {
                 hide()
                 if (goHome?.invoke() != true) context.startActivity(Intent(Intent.ACTION_MAIN)

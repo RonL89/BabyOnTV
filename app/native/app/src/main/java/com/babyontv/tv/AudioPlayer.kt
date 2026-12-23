@@ -53,13 +53,17 @@ object AudioPlayer {
                 if (current == filename && player != null) return
                 startLocked(filename)
             } else {
-                if (current == filename || queue.contains(filename)) return
-                if (player == null) {
-                    startLocked(filename)
-                } else {
-                    if (queue.size >= MAX_QUEUE) queue.removeAt(0)
+                // 选项音策略：
+                // 1. 若当前正在播题干/音效，只保留最新 1 条选项排队（覆盖旧排队项），绝不积压滞后；
+                // 2. 若当前已播完题干（正在播旧选项音或空闲），直接打断旧选项立刻播当前焦点，指哪读哪！
+                if (current == filename && player != null) return
+                if (player != null && isForeground(current)) {
+                    queue.clear()
                     queue.add(filename)
-                    Diag.info("Audio", "queue file=" + filename + " size=" + queue.size)
+                    Diag.info("Audio", "queue latest=" + filename)
+                } else {
+                    queue.clear()
+                    startLocked(filename)
                 }
             }
         }
@@ -111,9 +115,9 @@ object AudioPlayer {
         val mp = MediaPlayer()
         try {
             try {
-                // 电视走 STREAM_SYSTEM，避开 MediaPause 对音乐流的静音（VIDAA 视频播放器不理会暂停键）；
-                // 手机/平板走 STREAM_MUSIC，音量正常（系统流在手机上听不到）。
-                if (BuildConfig.FLAVOR == "tv") {
+                // 平时走正常 STREAM_MUSIC（遥控器音量键可控、模拟器/电视均有声）；
+                // 仅在 TV 端且后台视频被 MediaPause 强行静音时，临时切到 STREAM_SYSTEM 避开音乐流静音。
+                if (BuildConfig.FLAVOR == "tv" && MediaPause.isMuted()) {
                     mp.setAudioAttributes(AudioAttributes.Builder()
                         .setLegacyStreamType(AudioManager.STREAM_SYSTEM)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)

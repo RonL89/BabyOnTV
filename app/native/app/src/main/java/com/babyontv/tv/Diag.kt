@@ -217,7 +217,6 @@ object Diag {
         info.put("uptimeMinutes", android.os.SystemClock.elapsedRealtime() / 60000)
         info.put("monitor", safe { GateService.diagnostics(context) })
         info.put("autostart", safe { Watchdog.report(context) })
-        info.put("update", safe { Updater.status(context) })
         return info
     }
 
@@ -239,7 +238,6 @@ object Diag {
         sb.append("无障碍: ").append(WatchAccessibilityService.connected)
             .append(" (enabled=").append(WatchAccessibilityService.enabled(context)).append(")\n")
         sb.append("使用情况访问: ").append(Foreground.hasUsageAccess(context)).append('\n')
-        sb.append("防卸载: ").append(UninstallGuard.active(context)).append('\n')
         sb.append("管控服务: ").append(GateService.running).append('\n')
         sb.append("设备名: ").append(Prefs.deviceName(context)).append('\n')
         return sb.toString()

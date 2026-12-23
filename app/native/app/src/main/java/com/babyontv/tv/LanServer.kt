@@ -59,7 +59,11 @@ class LanServer(
             while (running) {
                 try {
                     val client = listen.accept()
-                    pool.execute { handle(client) }
+                    try {
+                        pool.execute { handle(client) }
+                    } catch (e: Exception) {
+                        try { client.close() } catch (_: Exception) { }
+                    }
                 } catch (e: Exception) {
                     if (running) Thread.sleep(50)
                 }
@@ -145,23 +149,8 @@ class LanServer(
         }
         if (path.startsWith("/api/") && path != "/api/hello") {
             val adminKey = headers["x-admin-key"]
-            val integrationToken = token?.takeIf { it.startsWith("botv_") }
-            if (integrationToken != null && !IntegrationAuth.takeBudget())
-                return json(out, 429, err("too_many_requests").put("message", "请求太频繁，请稍后再试"))
-            val integration = IntegrationAuth.verify(context, integrationToken)
             val parent = AdminAuth.valid(token) || (adminKey != null && AdminAuth.verify(context, adminKey))
-            if (!deviceAccess && !parent && integration == null) return json(out, 401, err("unauthorized"))
-            // 集成令牌只能访问明确列出的接口；不能改规则、题库、密码或权限本身。
-            if (integration != null && !deviceAccess && !parent) {
-                val scope = when {
-                    path == "/api/state" && method == "GET" -> "read"
-                    path == "/api/device" && method == "GET" -> "read"
-                    path == "/api/remote" && method == "POST" -> "control"
-                    else -> null
-                } ?: return json(out, 403, err("forbidden").put("message", "这个接口需要家长登录"))
-                if ((scope == "read" && !integration.read) || (scope == "control" && !integration.control))
-                    return json(out, 403, err("forbidden").put("message", "集成令牌没有这个权限"))
-            }
+            if (!deviceAccess && !parent) return json(out, 401, err("unauthorized"))
         }
 
         if (method != "GET") Diag.info("HTTP", "$method $path")
@@ -189,66 +178,9 @@ class LanServer(
                     .put("repetition", store.repetitionStats())
                     .put("learning", DeviceRuntime.learning.status()))
             }
-            path == "/api/holidays" && method == "GET" -> return json(out, 200, HolidayService.info(context))
-            path == "/api/holidays/sync" && method == "POST" -> {
-                val year = query.split("&").mapNotNull { part -> part.split("=").takeIf { it.size == 2 && it[0] == "year" }?.get(1)?.toIntOrNull() }.firstOrNull()
-                    ?: java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-                return try {
-                    json(out, 200, HolidayService.fetch(context, year))
-                } catch (e: Exception) {
-                    json(out, 200, err("holiday_failed").put("message", e.message ?: "节假日同步失败"))
-                }
-            }
             path == "/api/config" && method == "PUT" -> {
-                val input = try { JSONObject(body) } catch (e: Exception) { return json(out, 200, err("bad_json")) }
+                val input = try { JSONObject(body) } catch (e: Exception) { return json(out, 400, err("bad_json")) }
                 return json(out, 200, JSONObject().put("config", store.saveConfig(input)))
-            }
-            path == "/api/questions/generate" && method == "POST" -> {
-                val input = try { JSONObject(body.ifEmpty { "{}" }) } catch (e: Exception) { return json(out, 200, err("bad_json")) }
-                return try {
-                    json(out, 200, GradingService.generateQuestions(store, input))
-                } catch (e: Exception) {
-                    json(out, 200, err("generate_failed").put("message", e.message ?: "生成失败，请稍后重试"))
-                }
-            }
-            path == "/api/questions" && method == "GET" -> {
-                // all=1 与 enabledOnly=false 等价：都表示「包含已暂停的题目」。
-                // 管理端用 enabledOnly=false 拿全量再在本地按「仅显示启用」过滤，
-                // 否则暂停的题在页面上完全看不到（用户以为题目丢了）。
-                val all = q["all"] == "1" || q["enabledOnly"] == "false"
-                val items = store.questions(q["subject"], q["level"], q["limit"]?.toIntOrNull() ?: 500,
-                    enabledOnly = !all, sortBy = q["sort"] ?: "random")
-                return json(out, 200, JSONObject().put("items", items))
-            }
-            path == "/api/questions/pause" && method == "POST" -> {
-                val ids = JSONObject(body).getJSONArray("ids")
-                val enabled = JSONObject(body).optBoolean("enabled", false)
-                require(ids.length() in 1..5000) { "请选择题目" }
-                return json(out, 200, JSONObject().put("ok", true).put("updated",
-                    store.setEnabled((0 until ids.length()).map { ids.getString(it) }, enabled)))
-            }
-            path == "/api/questions" && method == "POST" -> {
-                val payload = try { JSONObject(body) } catch (e: Exception) { return json(out, 200, err("bad_json")) }
-                if (payload.has("items")) {
-                    val added = store.importQuestions(payload.getJSONArray("items"))
-                    return json(out, 200, JSONObject().put("ok", true).put("added", added))
-                }
-                return try {
-                    val id = store.upsertQuestion(payload)
-                    store.logEvent("question_added", JSONObject().put("id", id))
-                    json(out, 200, JSONObject().put("ok", true).put("id", id))
-                } catch (e: IllegalArgumentException) {
-                    json(out, 200, JSONObject().put("error", "bad_question").put("message", e.message ?: ""))
-                }
-            }
-            path == "/api/questions/delete" && method == "POST" -> {
-                val ids = JSONObject(body).getJSONArray("ids")
-                require(ids.length() in 1..5000) { "请选择要删除的题目" }
-                return json(out, 200, JSONObject().put("ok", true).put("deleted", store.deleteQuestions((0 until ids.length()).map { ids.getString(it) })))
-            }
-            path.startsWith("/api/questions/") && method == "DELETE" -> {
-                val id = path.removePrefix("/api/questions/")
-                return json(out, 200, JSONObject().put("ok", store.deleteQuestion(id)))
             }
             path == "/api/history" && method == "GET" -> {
                 DeviceRuntime.learning.flushUsage()
@@ -258,16 +190,6 @@ class LanServer(
             path == "/api/events" && method == "GET" -> {
                 return json(out, 200, JSONObject().put("items", store.recentEvents(q["limit"]?.toIntOrNull() ?: 50)))
             }
-            path == "/api/grading" && method == "GET" -> return json(out, 200, GradingService.settings(store).put("providers", GradingService.providers()))
-            path == "/api/grading/test" && method == "POST" -> return json(out, 200, GradingService.test(store, JSONObject(body.ifEmpty { "{}" })))
-            path == "/api/grading/models" && method == "POST" -> return json(out, 200, GradingService.models(store, JSONObject(body.ifEmpty { "{}" })))
-            path == "/api/update" && method == "GET" -> return json(out, 200, Updater.status(context))
-            path == "/api/update" && method == "PUT" -> return json(out, 200, Updater.saveSettings(context, JSONObject(body)))
-            path == "/api/update/check" && method == "POST" -> {
-                // 检查可能要依次尝试多个来源（最长约 1 分钟），放到后台，面板轮询 GET /api/update
-                Updater.startCheck(context)
-                return json(out, 200, Updater.status(context))
-            }
             path == "/api/password" && method == "POST" -> {
                 val input = JSONObject(body)
                 if (!AdminAuth.verify(context, input.optString("current"))) return json(out, 403, err("wrong_password").put("message", "当前密码不正确，连续错误 5 次后需等待一分钟"))
@@ -276,39 +198,12 @@ class LanServer(
             }
             path == "/api/logout" && method == "POST" -> { AdminAuth.forget(context, token); return json(out, 200, JSONObject().put("ok", true)) }
             path == "/api/remote" && method == "POST" -> {
-                // 家长会话、带「控制」权限的集成令牌，或本机设备令牌（电视端快捷面板）
                 val parent = AdminAuth.valid(token)
-                val control = IntegrationAuth.verify(context, token)?.control == true
-                if (!parent && !control && !deviceAccess) return json(out, 403, err("forbidden").put("message", "请先用管理密码登录"))
+                if (!parent && !deviceAccess) return json(out, 403, err("forbidden").put("message", "请先用管理密码登录"))
                 val input = JSONObject(body.ifEmpty { "{}" })
-                val status = DeviceRuntime.learning.remote(input.optString("action"), input.optInt("minutes"), when {
-                    parent -> "panel"
-                    control -> "integration"
-                    else -> "tv_quick_panel"
-                })
+                val status = DeviceRuntime.learning.remote(input.optString("action"), input.optInt("minutes"), if (parent) "panel" else "tv_quick_panel")
                 GateService.refreshNow()
                 return json(out, 200, JSONObject().put("learning", status))
-            }
-            path == "/api/integration" && method == "GET" -> return json(out, 200, IntegrationAuth.state(context))
-            path == "/api/integration" && method == "POST" -> {
-                val input = JSONObject(body.ifEmpty { "{}" })
-                val read = input.optBoolean("read", true)
-                val control = input.optBoolean("control", false)
-                if (!read && !control) return json(out, 200, err("bad_scope").put("message", "至少选择只读或控制中的一种权限"))
-                val token = IntegrationAuth.issue(context, read, control)
-                return json(out, 200, JSONObject().put("token", token).put("integration", IntegrationAuth.state(context)))
-            }
-            path == "/api/integration" && method == "PUT" -> {
-                val input = JSONObject(body.ifEmpty { "{}" })
-                IntegrationAuth.update(context,
-                    if (input.has("enabled")) input.optBoolean("enabled") else null,
-                    if (input.has("read")) input.optBoolean("read") else null,
-                    if (input.has("control")) input.optBoolean("control") else null)
-                return json(out, 200, IntegrationAuth.state(context))
-            }
-            path == "/api/integration" && method == "DELETE" -> {
-                IntegrationAuth.revoke(context)
-                return json(out, 200, IntegrationAuth.state(context))
             }
             path == "/api/logs" && method == "GET" -> return json(out, 200, JSONObject().put("lines", Diag.read(context, q["limit"]?.toIntOrNull()?.coerceIn(50, 3000) ?: 800, q["q"] ?: "")))
             path == "/api/logs" && method == "DELETE" -> { Diag.clear(context); return json(out, 200, JSONObject().put("ok", true)) }
@@ -320,34 +215,12 @@ class LanServer(
                 .put("version", BuildConfig.VERSION_NAME).put("flavor", BuildConfig.FLAVOR).put("ip", localIp() ?: "").put("port", boundPort)
                 .put("arch", Build.SUPPORTED_ABIS.joinToString(","))
                 .put("android", (if (Build.VERSION.SDK_INT >= 26) android.webkit.WebView.getCurrentWebViewPackage()?.let { it.versionName } else "") ?: "")
-                .put("uninstallProtected", UninstallGuard.active(context)).put("autostart", Watchdog.report(context)).put("monitor", GateService.diagnostics(context)))
-            path == "/api/device/uninstall-guard" && method == "DELETE" -> {
-                // 家长在网页端可以关闭防卸载（安全：需要家长登录 token）
-                return try {
-                    val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
-                    dpm.removeActiveAdmin(UninstallGuard.component(context))
-                    json(out, 200, JSONObject().put("ok", true).put("uninstallProtected", false))
-                } catch (e: Exception) {
-                    json(out, 500, err(e.message ?: "failed"))
-                }
-            }
+                .put("autostart", Watchdog.report(context)).put("monitor", GateService.diagnostics(context)))
             path == "/api/device" && method == "PUT" -> {
                 val name = JSONObject(body).optString("name").trim()
                 require(name.length in 1..32) { "设备名称需要 1–32 个字" }
                 Prefs.setDeviceName(context, name)
                 return json(out, 200, JSONObject().put("ok", true).put("name", name))
-            }
-            path == "/api/grading" && method == "PUT" -> return json(out, 200, GradingService.save(store, JSONObject(body)))
-            path == "/api/reviews" && method == "GET" -> return json(out, 200, JSONObject().put("items", store.reviews(q["state"] ?: "pending")))
-            path.startsWith("/api/reviews/") && method == "POST" -> {
-                val id = path.removePrefix("/api/reviews/").substringBefore('/')
-                if (path.endsWith("/retry")) {
-                    require(store.review(id) != null) { "题目不存在" }
-                    GradingService.enqueue(store, DeviceRuntime.learning, id)
-                    return json(out, 200, JSONObject().put("ok", true))
-                }
-                val decision = JSONObject(body)
-                return json(out, 200, DeviceRuntime.learning.grade(id, decision.getDouble("score"), decision.optString("feedback"), "parent_or_agent"))
             }
             path == "/api/quiz/start" && method == "POST" -> {
                 if (!deviceAccess) return json(out, 403, err("device_only"))
@@ -364,8 +237,7 @@ class LanServer(
             path == "/api/quiz/answer" && method == "POST" -> {
                 if (!deviceAccess) return json(out, 403, err("device_only"))
                 val result = DeviceRuntime.learning.answer(JSONObject(body))
-                Diag.info("Quiz", "answer correct=${result.optBoolean("correct")} finished=${result.optBoolean("finished")} pending=${result.optBoolean("pending")} reward=${result.optDouble("rewardMinutes", 0.0)}")
-                if (result.optBoolean("pending")) GradingService.enqueue(store, DeviceRuntime.learning, result.getString("reviewId"))
+                Diag.info("Quiz", "answer correct=${result.optBoolean("correct")} finished=${result.optBoolean("finished")} reward=${result.optDouble("rewardMinutes", 0.0)}")
                 return json(out, 200, result)
             }
             path == "/api/event" && method == "POST" -> {
@@ -387,6 +259,7 @@ class LanServer(
         }
 
 
+        if (path.startsWith("/api/")) return json(out, 404, err("not_found"))
         if (method != "GET") return json(out, 405, err("method_not_allowed"))
         serveStatic(path, out, headers["accept-encoding"]?.contains("gzip") == true, headers["if-none-match"])
     }

@@ -86,9 +86,6 @@ class OnboardingActivity : Activity() {
         add(android.R.drawable.ic_lock_idle_alarm, "后台运行", "关闭电池优化，减少被系统清理", true, { Build.VERSION.SDK_INT < 23 || ignoringBattery() }) {
             PermissionIntents.openBatteryExemption(this)
         }
-        add(android.R.drawable.ic_lock_lock, "防卸载", "孩子无法直接删除应用，家长可随时关闭", true, { UninstallGuard.active(this) }) {
-            PermissionIntents.openDeviceAdmin(this)
-        }
         // 电视一般不显示通知，只在手机 / 平板上提示
         if (!tv && Build.VERSION.SDK_INT >= 33) add(android.R.drawable.ic_dialog_info, "通知", "显示“使用时间管理中”的常驻通知", true,
             { checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
@@ -114,10 +111,15 @@ class OnboardingActivity : Activity() {
         val root: View = if (wide) {
             LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                clipChildren = false; clipToPadding = false
                 setPadding(dp(64), dp(24), dp(64), dp(24))
-                val left = LinearLayout(this@OnboardingActivity).apply { orientation = LinearLayout.VERTICAL; addView(intro); addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28) }) }
+                actions.clipChildren = false; actions.clipToPadding = false
+                val left = LinearLayout(this@OnboardingActivity).apply {
+                    orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
+                    addView(intro); addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28) })
+                }
                 addView(left, LinearLayout.LayoutParams(0, -2, 0.42f))
-                addView(ScrollView(this@OnboardingActivity).apply { isVerticalScrollBarEnabled = false; clipToPadding = false; setPadding(dp(12), dp(12), dp(12), dp(12)); addView(list) },
+                addView(ScrollView(this@OnboardingActivity).apply { isVerticalScrollBarEnabled = false; clipChildren = false; clipToPadding = false; setPadding(dp(12), dp(12), dp(12), dp(12)); addView(list) },
                     LinearLayout.LayoutParams(0, -2, 0.58f).apply { leftMargin = dp(48) })
             }
         } else {
@@ -157,12 +159,14 @@ class OnboardingActivity : Activity() {
         val p = TvUi.palette(this)
         items.forEach { val on = it.enabled(); it.row.setStatus(if (on) "已开启" else if (it.optional) "可选" else "去开启", on) }
         val overlay = GateOverlay.canDraw(this)
+        val a11y = WatchAccessibilityService.connected
         val usage = Foreground.hasUsageAccess(this)
         val (title, description, ready) = when {
-            overlay && (WatchAccessibilityService.connected || usage) -> Triple("已就绪", "到时间会自动显示学习页，计时准确", true)
+            overlay && (a11y || usage) -> Triple("已就绪", "到时间会自动显示学习页，计时准确", true)
+            a11y -> Triple("已就绪（无障碍模式）", "已通过无障碍正常管控；有条件时可再开启悬浮窗", true)
             overlay -> Triple("基本可用", "离开学习页后按亮屏时间计时", true)
-            usage -> Triple("可以记录使用时间", "开启悬浮窗后，才能在到时间时显示学习页", false)
-            else -> Triple("尚未开启", "建议至少开启悬浮窗", false)
+            usage -> Triple("可以记录使用时间", "开启悬浮窗或无障碍服务后，即可自动显示学习页", false)
+            else -> Triple("尚未开启", "建议至少开启悬浮窗或无障碍服务", false)
         }
         modeTitle.text = title; modeDescription.text = description
         modeDot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (ready) p.ok else p.warn) }

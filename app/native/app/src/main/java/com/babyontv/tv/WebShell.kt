@@ -96,7 +96,7 @@ class WebShell(private val context: Context) {
         /** 仅配置 WebView settings，不执行 loadUrl —— 供桥接先注入场景使用 */
         @SuppressLint("SetJavaScriptEnabled")
         fun configureSettings(web: WebView, context: Context) {
-            web.setBackgroundColor(android.graphics.Color.parseColor("#141414"))
+            web.setBackgroundColor(TvUi.background(context))
             web.isFocusable = true
             web.isFocusableInTouchMode = true
 

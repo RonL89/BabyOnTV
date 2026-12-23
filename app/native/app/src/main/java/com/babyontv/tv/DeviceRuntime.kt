@@ -40,10 +40,6 @@ object DeviceRuntime {
             LanServer.setInstance(it)
         }
         WebShell.Companion.PrefsHolder.baseUrl = Prefs.localBase(app)
-        if (GradingService.settings(store).optString("mode") == "ai") {
-            val pending = store.reviews("pending")
-            for (i in 0 until pending.length()) GradingService.enqueue(store, learning, pending.getJSONObject(i).getString("id"))
-        }
     }
 
     fun connection(context: Context): org.json.JSONObject {

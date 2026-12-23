@@ -76,13 +76,22 @@
   }
 
   // —— 离线语音：data/audio 预生成 mp3，与题库一一对应；没有音频时回退系统 TTS ——
+  var speakPulseTimer = null;
+  function flashSpeakBtn() {
+    var btn = $('speakBtn');
+    if (!btn) return;
+    btn.classList.add('playing');
+    window.clearTimeout(speakPulseTimer);
+    speakPulseTimer = window.setTimeout(function () { btn.classList.remove('playing'); }, 1800);
+  }
   function playAudio(name) { if (name) try { nativeCall('playAudio', [name]); } catch (e) {} }
   function stopAudio() { try { nativeCall('stopAudio'); } catch (e) {} }
   function qid(item) { var id = item && item.id ? String(item.id) : ''; return /^q_\d+$/.test(id) ? id : ''; }
-  // 题目自动朗读开关（面板「界面」卡片里的 ttsEnabled）；关闭后整段静音
+  // 题目自动朗读开关（面板「规则」里的 ttsEnabled）；关闭后整段静音
   function ttsOn() { return !!(state.config && state.config.ttsEnabled); }
-  function speakQuestion(item) {
-    if (!ttsOn()) return;
+  function speakQuestion(item, force) {
+    if (!item || (!force && !ttsOn())) return;
+    flashSpeakBtn();
     var id = qid(item);
     if (id) playAudio(id + '.mp3');
     else if (isTv()) nativeCall('readAloud', [item.q]);   // 没有离线音频时的系统 TTS 兜底
@@ -158,7 +167,7 @@
     var options = $('qOptions'); options.innerHTML = '';
     var longest = 0;
     (item.a || []).forEach(function (value) { longest = Math.max(longest, String(value).length); });
-    options.className = 'options' + ((item.a || []).length > 4 ? ' many' : '') + (longest > 26 ? ' wordy' : '');
+    options.className = 'options' + (longest > 18 ? ' wordy' : (longest > 7 || (item.a || []).length > 3 ? ' compact' : ''));
     if (item.type === 'text' || item.type === 'subjective') {
       var input = document.createElement('textarea'); input.id = 'writtenAnswer'; input.className = 'written-answer';
       input.placeholder = item.type === 'subjective' ? '写下您的思路和答案…' : '请输入答案'; input.maxLength = 10000; input.autocomplete = 'off'; input.rows = 4;
@@ -199,9 +208,8 @@
   }
   function choose(index) {
     if (state.busy || !state.round) return;
-    // 触摸/点选时读出所点选项，让孩子知道读音
-    speakOption(index);
     if (state.round.question.type === 'multiple') {
+      speakOption(index);
       var pos = state.selected.indexOf(index);
       if (pos < 0) state.selected.push(index); else state.selected.splice(pos, 1);
       all('#qOptions [data-opt]').forEach(function (el) {
@@ -342,7 +350,7 @@
     if (!info.ip) { $('pairQr').textContent = '请先连接 WiFi'; $('pairUrl').textContent = '暂无局域网地址，学习功能可离线使用'; focusDefault(); return; }
     var url = 'http://' + info.ip + ':' + info.port + '/admin/';
     $('pairUrl').textContent = url;
-    $('pairQr').innerHTML = window.qrcode(0, 'M').addData(url).make().createImgTag(6, 2);
+    $('pairQr').innerHTML = window.qrcode(0, 'L').addData(url).make().createImgTag(8, 4);
     // 电视上没有浏览器，权限与设置只能走原生入口
     var acts = $('pairActions');
     if (acts) acts.innerHTML = isTv()
@@ -375,7 +383,6 @@
   function focusables() {
     var screen = document.querySelector('.screen.active');
     var list = screen ? Array.prototype.slice.call(screen.querySelectorAll('.focusable')) : [];
-    if ($('updateTip').className.indexOf('show') >= 0) list = list.concat(all('#updateTip .focusable'));
     return list.filter(function (el) { return el.offsetWidth > 0 || el.offsetHeight > 0; });
   }
   // 真正在滚动的是 .screen（body 是 overflow:hidden），滚 window 是空操作
@@ -399,7 +406,14 @@
       if (!silent && idx !== null && state.screen === 'quiz') speakOption(+idx);
     }
   }
-  function focusDefault() { if (isTv()) setFocus(0, true); }
+  function focusDefault() {
+    if (!isTv()) return;
+    var list = focusables();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].hasAttribute('data-opt')) { setFocus(i, true); return; }
+    }
+    setFocus(0, true);
+  }
   // 返回 true 表示焦点移动了；false 表示已到边缘（原生层据此判断「在最上方连按 ↑」打开家长入口）
   function move(dir) {
     var list = focusables(), index = -1, best = -1, score = 1e12;
@@ -434,12 +448,8 @@
         else start();
       });
     }
-    if (action === 'voice' || action === 'handwrite') nativeCall('answerInput', [action === 'voice']);
-    if (action === 'type-answer' && !state.busy) nativeCall('answerText', [state.draft ? state.draft.text : '', state.round ? state.round.question.q : '']);
-    if (action === 'update-go') { var u = window.currentUpdate; if (u) nativeCall('installUpdate', [u.url, u.latest, u.notes || '']); }
-    if (action === 'update-close') { $('updateTip').className = 'update-tip'; try { if (window.currentUpdate) window.localStorage.setItem('botv_update_dismissed', window.currentUpdate.latest); } catch (e) {} if (el.classList.contains('focused')) focusDefault(); }
+    if (action === 'speak') { if (state.round && state.round.question) speakQuestion(state.round.question, true); }
     if (action === 'permissions' || action === 'password') nativeCall(action === 'permissions' ? 'openPermissions' : 'changePassword');
-    if (action === 'clear-drawing') { state.draft.drawing = ''; renderQuestion(); }
     if (action === 'read-aloud') { try { nativeCall('readAloud', [state.round ? state.round.question.q : '']); } catch(e) {} }
     if (action === 'retry') start();
     if (action === 'skip-review') { request('/api/quiz/skip', {}, function (error, result) { if (error) { toast(error); return; } state.awaiting = false; state.reviewed = false; state.busy = false; start(); }); }
@@ -489,10 +499,12 @@
       } else if (event.keyCode === 13) { if (!event.repeat) activate(); } else return;
       event.preventDefault();
     });
+    var parentBtn = $('parentEntry');
+    if (parentBtn) parentBtn.addEventListener('click', function () { nativeCall('openParent'); });
     var info = nativeCall('deviceInfo');
     if (info && JSON.parse(info).platform === 'android-tv') document.documentElement.classList.add('tv-device');
+    else document.documentElement.classList.add('mobile-device');
     try { applyTheme(window.localStorage.getItem('botv_mode')); } catch (e) { applyTheme('dark'); }
-    try { var cached = nativeCall('updateInfo'); if (cached) window.BOTV_UPDATE(JSON.parse(cached)); } catch (e) {}
     route();
     window.setInterval(function () {
       $('clock').textContent = new Date().toTimeString().slice(0, 5);
@@ -539,9 +551,8 @@
     renderQuestion();
     if (isTv() && state.draft.text) { var list = focusables(); for (var i = 0; i < list.length; i++) if (list[i].getAttribute('data-action') === 'submit') { setFocus(i); break; } }
   };
-  window.BOTV_UPDATE = function (info) { if (!info || !info.latest) return; window.currentUpdate = info;
-    try { if (!info.force && window.localStorage.getItem('botv_update_dismissed') === info.latest) return; } catch (e) {} $('updateText').textContent = '发现新版本 v' + info.latest; $('updateTip').className = 'update-tip show'; };
-  window.TV = { move: move, select: function () { activate(); }, back: function () { if (!state.learning.reason && (state.learning.remainingSeconds > 0 || state.learning.free)) nativeCall('exitToLauncher'); else toast('现在暂不可用'); }, state: state };
+  window.BOTV_UPDATE = function () {};
+  window.TV = { move: move, select: function () { activate(); }, back: function () { if (!state.learning.reason && (state.learning.remainingSeconds > 0 || state.learning.freeQuotaSeconds > 0 || state.learning.free)) nativeCall('exitToLauncher'); else toast('现在暂不可用'); }, state: state };
   window.BOTV_RESUME = function () { if (document.readyState === 'complete' && !state.busy && state.screen !== 'pair') route(); };
   // GateService 解锁/收起门禁时调用：重置前端计时器与状态机，防止锁屏页卡死
   window.BOTV_RESET_TIMER = function () {

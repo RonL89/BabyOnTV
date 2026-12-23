@@ -37,7 +37,11 @@ class SettingsActivity : Activity() {
         val p = TvUi.palette(this)
         window.decorView.setBackgroundColor(p.bg)
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
 
         // 顶部标题 + 整体状态
         val header = LinearLayout(this).apply {
@@ -66,7 +70,8 @@ class SettingsActivity : Activity() {
             list.addView(row.view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(if (tv) 8 else 10) })
         }
 
-        add(android.R.drawable.ic_menu_view, "允许出现在其他应用上", "到时间后在其他应用上方显示学习页，必须开启", false,
+        add(android.R.drawable.ic_menu_view, "允许出现在其他应用上",
+            if (tv) "到时间在应用上方弹题；海信等电视若遥控器选不中开关，可插鼠标或改开下方无障碍" else "到时间后在其他应用上方显示学习页，必须开启", false,
             { GateOverlay.canDraw(this) }, { PermissionIntents.openOverlay(this) })
         add(android.R.drawable.ic_menu_manage, "无障碍服务",
             if (tv) "及时识别应用切换，部分电视不支持" else "及时识别应用切换", true,
@@ -75,8 +80,6 @@ class SettingsActivity : Activity() {
             { Foreground.hasUsageAccess(this) }, { PermissionIntents.openUsageAccess(this) })
         add(android.R.drawable.ic_lock_idle_alarm, "后台运行", "关闭电池优化，减少被系统清理", true,
             { Build.VERSION.SDK_INT < 23 || ignoringBattery() }, { PermissionIntents.openBatteryExemption(this) })
-        add(android.R.drawable.ic_lock_lock, "防卸载", "孩子无法直接删除应用，家长可随时关闭", true,
-            { UninstallGuard.active(this) }, { PermissionIntents.openDeviceAdmin(this) })
 
         val tip = TvUi.text(this, if (tv)
             "部分电视没有“电池优化”，可在系统“应用管理”里允许自启动。"
@@ -86,12 +89,13 @@ class SettingsActivity : Activity() {
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(40), dp(4), dp(40), dp(24))
+            clipChildren = false; clipToPadding = false
+            setPadding(dp(if (tv) 56 else 40), dp(12), dp(if (tv) 56 else 40), dp(24))
         }
-        actions.addView(TvUi.button(this, "打开管理面板", true) {
-            GateService.openingSystemPage(parentAuthorized = true)
-            startActivity(Intent(this, ParentActivity::class.java).putExtra("openAdmin", true))
-        }, LinearLayout.LayoutParams(0, dp(if (tv) 56 else 48), 1f))
+        val backHubBtn = TvUi.button(this, "返回家长中心", true) {
+            finish()
+        }
+        actions.addView(backHubBtn, LinearLayout.LayoutParams(0, dp(if (tv) 56 else 48), 1f))
         actions.addView(TvUi.button(this, "返回答题") {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             finish()
@@ -100,8 +104,8 @@ class SettingsActivity : Activity() {
 
         setContentView(root)
         refresh()
-        // 第一个还没开启的权限获得焦点；都开好了就落在第一个按钮
-        (items.firstOrNull { !it.enabled() }?.row?.view)?.requestFocus()
+        // 第一个还没开启的权限获得焦点；都开好了就落在第一个底部按钮
+        (items.firstOrNull { !it.enabled() }?.row?.view ?: backHubBtn).requestFocus()
     }
 
     private fun ignoringBattery(): Boolean {
@@ -117,16 +121,19 @@ class SettingsActivity : Activity() {
         items.forEach { val on = it.enabled()
             it.row.setStatus(if (on) "已开启" else if (it.optional) "可选 · 去开启" else "必须 · 去开启", on) }
         val overlay = GateOverlay.canDraw(this)
+        val a11y = WatchAccessibilityService.connected
         val usage = Foreground.hasUsageAccess(this)
         val (title, description) = when {
-            overlay && (WatchAccessibilityService.connected || usage) ->
+            overlay && (a11y || usage) ->
                 Pair("已就绪", "到时间会自动显示学习页，计时准确")
+            a11y ->
+                Pair("已就绪（无障碍模式）", "已通过无障碍正常管控；若希望以悬浮窗形式弹题，可插鼠标开启上方悬浮窗")
             overlay -> Pair("基本可用", "离开学习页后按亮屏时间计时")
-            usage -> Pair("可以记录使用时间", "开启「允许出现在其他应用上」后，才能在到时间时显示学习页")
-            else -> Pair("尚未开启", "至少开启「允许出现在其他应用上」")
+            usage -> Pair("可以记录使用时间", "开启「允许出现在其他应用上」或「无障碍服务」后即可自动弹题")
+            else -> Pair("尚未开启", "至少开启「允许出现在其他应用上」或「无障碍服务」")
         }
         statusTitle.text = title
-        statusTitle.setTextColor(if (overlay) p.ok else p.warn)
+        statusTitle.setTextColor(if (overlay || a11y) p.ok else p.warn)
         statusDesc.text = description
     }
 

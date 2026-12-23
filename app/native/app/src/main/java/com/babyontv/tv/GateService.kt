@@ -55,11 +55,6 @@ class GateService : Service() {
         val status = DeviceRuntime.learning.status()
         val free = status.optBoolean("free")
         if (free) MediaPause.releaseAll(this)
-        if (InputSupport.active) {
-            wasUsing = false
-            overlay.suspend(); WatchAccessibilityService.suspendGate()
-            return
-        }
         if (now < settingsUntil) { wasUsing = false; hideAll(); return }
         val power = getSystemService(POWER_SERVICE) as PowerManager
         val locked = (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
@@ -104,8 +99,8 @@ class GateService : Service() {
                 else WatchAccessibilityService.showGate(gateReason)  // 无悬浮窗时无障碍仍可用
             if (shown) lastGateError = ""
             if (!shown) {
-                Diag.warn("Gate", "cannot show gate reason=$gateReason overlay=$canOverlay error=$lastGateError")
                 if (canOverlay && overlay.lastError.isNotEmpty()) lastGateError = overlay.lastError
+                Diag.warn("Gate", "cannot show gate reason=$gateReason overlay=$canOverlay error=$lastGateError")
                 // Android 10+ 默认限制后台启动 Activity，但有悬浮窗权限时属于系统豁免；
                 // 部分电视会拒绝 overlay，这里再尝试全屏学习页，并留一条可点击的通知。
                 // 自己已经在学习页上时不再重复拉起（否则会每 10 秒重置一次答题）。
@@ -147,7 +142,7 @@ class GateService : Service() {
 
     private val mediaTick = object : Runnable {
         override fun run() {
-            if (MediaPause.active && !InputSupport.active) MediaPause.enforce(this@GateService)
+            if (MediaPause.active) MediaPause.enforce(this@GateService)
             handler.postDelayed(this, 1000)
         }
     }
@@ -167,7 +162,7 @@ class GateService : Service() {
             val channelId = "botv_gate_alert"
             if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
                 NotificationChannel(channelId, "学习提醒", NotificationManager.IMPORTANCE_HIGH))
-            val pi = PendingIntent.getActivity(this, 2, Intent(this, OnboardingActivity::class.java),
+            val pi = PendingIntent.getActivity(this, 2, Intent(this, SettingsActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId) else Notification.Builder(this)
             manager.notify(1003, builder.setContentTitle("悬浮窗权限缺失，答题拦截可能已停止")
@@ -189,7 +184,7 @@ class GateService : Service() {
             val channelId = "botv_gate_alert"
             if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
                 NotificationChannel(channelId, "学习提醒", NotificationManager.IMPORTANCE_HIGH))
-            val pi = PendingIntent.getActivity(this, 5, Intent(this, OnboardingActivity::class.java),
+            val pi = PendingIntent.getActivity(this, 5, Intent(this, SettingsActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId) else Notification.Builder(this)
             manager.notify(1005, builder
@@ -272,7 +267,7 @@ class GateService : Service() {
         if (pkg.contains("permissioncontroller") || pkg.contains("inputmethod") || pkg.contains("keyboard")) return true
         if (pkg == systemSettingsPackage || pkg in setOf("com.android.settings", "com.android.tv.settings", "com.google.android.tv.settings", "com.google.android.dialer", "com.android.dialer", "com.android.phone", "com.android.server.telecom", "com.android.emergency")) return true
         if (!includeLauncher) return false
-        val launcher = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName
+        val launcher = launcherPackage()
         return pkg == launcher || Foreground.isLauncher(pkg)
     }
 
@@ -291,10 +286,6 @@ class GateService : Service() {
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentIntent(pi).setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1001, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1001, notification)
-        
-        // Android 7.0+ 电池优化白名单引导（防止海信等厂商 ROM 后台杀服务）
-        requestIgnoredBatteryOptimization()
-        
         MediaPause.recover(this)
         checkOverlayPermission()
         checkAccessibilityLost()
@@ -388,8 +379,7 @@ class GateService : Service() {
         fun onOwnActivityResumed() {
             instance?.settingsUntil = 0L
             Handler(Looper.getMainLooper()).post {
-                if (InputSupport.active) { instance?.overlay?.suspend(); WatchAccessibilityService.suspendGate() }
-                else { instance?.overlay?.hide(); WatchAccessibilityService.hideGate() }
+                instance?.overlay?.hide(); WatchAccessibilityService.hideGate()
             }
         }
         fun openingSystemPage(parentAuthorized: Boolean = false) {

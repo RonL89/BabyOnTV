@@ -17,36 +17,20 @@ import java.util.concurrent.TimeUnit
 
 open class DeviceBridge(protected val activity: Activity, private val connectionAllowed: Boolean = false, private val web: android.webkit.WebView? = null) {
     
-    /** 仅允许配对页调用 lanInfo，防止学习页/锁屏页未授权获取局域网信息 */
-    private val isPairPage: Boolean
-        get() = web?.url?.contains("#/pair") == true
-
-    /** 向本地 LAN Server 发起 POST 请求（TV 端快捷面板专用） */
-    private fun postToLanServer(path: String, body: JSONObject): Boolean = try {
-        val conn = URL("http://127.0.0.1:${LanServer.getBoundPort()}$path").openConnection() as HttpURLConnection
-        conn.doOutput = true
-        conn.requestMethod = "POST"
-        conn.connectTimeout = 3000
-        conn.readTimeout = 5000
-        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        conn.setRequestProperty("X-Device-Token", AdminAuth.deviceToken)
-        conn.outputStream.use { it.write(body.toString().toByteArray(Charset.forName("UTF-8"))) }
-        val code = conn.responseCode
-        conn.disconnect()
-        code in 200..299
-    } catch (e: Exception) {
-        Diag.warn("UI", "postToLanServer $path failed: ${e.message}")
-        false
-    }
-    
-    @JavascriptInterface
-    fun answerInput(voice: Boolean) {
-        activity.runOnUiThread { web?.let { InputSupport.open(activity, it, voice) } }
-    }
-
-    @JavascriptInterface
-    fun answerText(draft: String, prompt: String) {
-        activity.runOnUiThread { web?.let { InputSupport.openText(activity, it, draft, prompt) } }
+    /** 仅允许配对页调用 lanInfo，防止学习页/锁屏页未授权获取局域网信息（必须在 UI 线程读 WebView.url） */
+    private fun isPairPage(): Boolean {
+        val view = web ?: return false
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return view.url?.contains("#/pair") == true
+        }
+        var result = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        activity.runOnUiThread {
+            try { result = view.url?.contains("#/pair") == true } catch (_: Exception) { }
+            latch.countDown()
+        }
+        try { latch.await(500, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { }
+        return result
     }
 
     @JavascriptInterface
@@ -122,8 +106,8 @@ open class DeviceBridge(protected val activity: Activity, private val connection
 
     @JavascriptInterface
     fun lanInfo(): String {
-        // 仅配对页放行；其他页面需 connectionAllowed（学习页/锁屏页为 false）
-        return if (isPairPage || connectionAllowed) DeviceRuntime.connection(activity).toString() else "{}"
+        // 仅配对页或已授权页面放行；先判 connectionAllowed 短路，避免无谓切主线程读 WebView.url
+        return if (connectionAllowed || isPairPage()) DeviceRuntime.connection(activity).toString() else "{}"
     }
 
     @JavascriptInterface
@@ -136,7 +120,7 @@ open class DeviceBridge(protected val activity: Activity, private val connection
     @JavascriptInterface
     fun exitToLauncher() {
         val status = DeviceRuntime.learning.status()
-        if (status.getString("reason").isNotEmpty() || (status.optLong("remainingSeconds") <= 0 && !status.optBoolean("free"))) return
+        if (status.getString("reason").isNotEmpty() || (status.optLong("remainingSeconds") <= 0 && status.optLong("freeQuotaSeconds") <= 0 && !status.optBoolean("free"))) return
         activity.runOnUiThread {
             GateService.hideGates()
             // 答题结束回到「上一个任务」，绝不能主动跳桌面，否则正在播放的视频会被顶掉。
@@ -156,23 +140,18 @@ open class DeviceBridge(protected val activity: Activity, private val connection
      */
     @JavascriptInterface
     fun resumePrevious() {
-        // 不检查 connectionAllowed：和学习页 / GateActivity 共用同一个桥，
-        // 管控页里 connectionAllowed 是 false，检查了会导致解锁后无法还原画面。
-        // 这个调用只会收起管控页并恢复自己记下的受控应用，不暴露任何设备信息。
+        val appCtx = activity.applicationContext
         activity.runOnUiThread {
             GateService.hideGates()
             val target = GateService.rememberedActive()
             if (activity is GateActivity) activity.finish() else activity.moveTaskToBack(true)
-            if (target == null || target == activity.packageName || Foreground.isLauncher(target)) return@runOnUiThread
-            val decor = activity.window?.decorView ?: return@runOnUiThread
-            decor.postDelayed({
-                val now = try { Foreground.current(activity) } catch (_: Exception) { null }
-                if (now == null || now == activity.packageName || Foreground.isLauncher(now)) launchPackage(target)
+            if (target == null || target == appCtx.packageName || Foreground.isLauncher(target)) return@runOnUiThread
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                val now = try { Foreground.current(appCtx) } catch (_: Exception) { null }
+                if (now == null || now == appCtx.packageName || Foreground.isLauncher(now)) launchPackage(appCtx, target)
             }, 700)
         }
     }
-
-    private fun launchPackage(pkg: String): Boolean = launchPackage(activity, pkg)
 
     @JavascriptInterface
     fun backToQuiz() {
@@ -181,54 +160,6 @@ open class DeviceBridge(protected val activity: Activity, private val connection
             if (activity is ParentActivity) activity.finish()
         }
     }
-
-    // TV端快捷面板专用：不检查 connectionAllowed，直接调用本地 LAN Server /api/remote
-    @JavascriptInterface
-    fun quickUnlock(minutes: Int) {
-        activity.runOnUiThread {
-            postToLanServer("/api/remote", org.json.JSONObject().put("action", "unlock").put("minutes", minutes))
-        }
-    }
-
-    @JavascriptInterface
-    fun quickLock() {
-        activity.runOnUiThread {
-            postToLanServer("/api/remote", org.json.JSONObject().put("action", "lock"))
-        }
-    }
-
-    @JavascriptInterface
-    fun quickCancel() {
-        activity.runOnUiThread {
-            postToLanServer("/api/remote", org.json.JSONObject().put("action", "cancel"))
-        }
-    }
-
-    @JavascriptInterface
-    fun quickIndefinite() {
-        activity.runOnUiThread {
-            postToLanServer("/api/remote", org.json.JSONObject().put("action", "indefinite"))
-        }
-    }
-
-    @JavascriptInterface
-    fun updateInfo(): String {
-        val info = Updater.newerThanCurrent(activity, Updater.cachedInfo(activity)) ?: return ""
-        return Updater.toJson(info).put("current", Updater.currentVersion(activity)).toString()
-    }
-
-    @JavascriptInterface
-    fun installUpdate(url: String, latest: String, notes: String) {
-        val cached = Updater.newerThanCurrent(activity, Updater.cachedInfo(activity))
-        val payload = if (cached != null && cached.url == url) Updater.toJson(cached) else JSONObject()
-            .put("latest", latest).put("notes", notes).put("url", url)
-        payload.put("current", BuildConfig.VERSION_NAME)
-        activity.runOnUiThread {
-            activity.startActivity(Intent(activity, UpdateActivity::class.java).putExtra("payload", payload.toString()))
-        }
-    }
-
-    private var tts: TextToSpeech? = null
 
     /** 播放 data/audio 里预生成的离线语音（题干 / 选项 / 对错音效） */
     @JavascriptInterface
@@ -241,30 +172,48 @@ open class DeviceBridge(protected val activity: Activity, private val connection
         activity.runOnUiThread { AudioPlayer.stop() }
     }
 
-    /** 没有离线音频时的系统 TTS 兜底（部分老电视没有中文音色，所以离线音频优先） */
+    /** 没有离线音频时的系统 TTS 兜底（全局复用 applicationContext，避免 Activity 泄漏与初始化竞态） */
     @JavascriptInterface
     fun readAloud(text: String) {
         if (text.isBlank()) return
-        activity.runOnUiThread {
-            if (tts == null) {
-                tts = TextToSpeech(activity) { status ->
-                    if (status == TextToSpeech.SUCCESS) {
-                        tts?.language = Locale.CHINESE
-                        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "botv_read")
-                    }
-                }
-            } else {
-                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "botv_read")
-            }
-        }
+        val appCtx = activity.applicationContext
+        activity.runOnUiThread { speakFallback(appCtx, text) }
     }
 
     @JavascriptInterface
     fun stopReading() {
-        tts?.stop()
+        activity.runOnUiThread { stopFallbackSpeech() }
     }
 
     companion object {
+        private var sharedTts: TextToSpeech? = null
+        private var ttsReady = false
+        private var pendingSpeech: String? = null
+
+        fun speakFallback(appCtx: Context, text: String) {
+            if (sharedTts == null) {
+                pendingSpeech = text
+                sharedTts = TextToSpeech(appCtx.applicationContext) { status ->
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsReady = true
+                        sharedTts?.language = Locale.CHINESE
+                        pendingSpeech?.let { p ->
+                            pendingSpeech = null
+                            sharedTts?.speak(p, TextToSpeech.QUEUE_FLUSH, null, "botv_read")
+                        }
+                    }
+                }
+            } else if (!ttsReady) {
+                pendingSpeech = text
+            } else {
+                sharedTts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "botv_read")
+            }
+        }
+
+        fun stopFallbackSpeech() {
+            pendingSpeech = null
+            try { sharedTts?.stop() } catch (_: Exception) { }
+        }
         /** 把记下的受控应用拉回前台；失败只记日志，不影响管控 */
         fun launchPackage(context: android.content.Context, pkg: String): Boolean = try {
             val intent = context.packageManager.getLaunchIntentForPackage(pkg)

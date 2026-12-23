@@ -35,55 +35,18 @@ open class MainActivity : Activity() {
         }
         DeviceRuntime.ensure(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // 全屏沉浸式：电视/手机统一隐藏导航栏和状态栏
-        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY.toInt()
-            or View.SYSTEM_UI_FLAG_FULLSCREEN.toInt()
-            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION.toInt()
-            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE.toInt()
-            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION.toInt()
-            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN.toInt())
+        applyImmersive()
         if (DeviceBridge.isTv(this)) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         val reason = intent.getStringExtra("reason")
         page = if (this is GateActivity && reason != null && reason != "timeup") "lock?reason=$reason" else "quiz"
         createWeb()
         GateService.start(this)
-        
-        // 监听品牌区长按 (仅 TV 端)：只有按在屏幕顶部 12% 以内才算，
-        // 否则孩子在选项上按住不动就会把家长面板怼出来。
-        if (DeviceBridge.isTv(this)) {
-            web.setOnTouchListener { _, event ->
-                when (event.action) {
-                    android.view.MotionEvent.ACTION_DOWN ->
-                        brandPressTime = if (event.y < resources.displayMetrics.heightPixels * 0.12f)
-                            System.currentTimeMillis() else 0L
-                    android.view.MotionEvent.ACTION_UP -> {
-                        if (brandPressTime > 0 && System.currentTimeMillis() - brandPressTime >= quickPanelThreshold) showQuickPanel()
-                        brandPressTime = 0
-                    }
-                    android.view.MotionEvent.ACTION_CANCEL -> brandPressTime = 0
-                }
-                false
-            }
-        }
     }
 
-    /** 每次回到学习页都检查一次（6 小时内用缓存，不会频繁联网） */
+    /** 每次回到学习页都检查一次 */
     private fun checkCrashReport() {
         if (!CrashDetector.hasPending(this)) return
         CrashDetector.clear(this)
-    }
-
-    private fun checkUpdate() {
-        if (this is GateActivity) return
-        Updater.check(this) { info ->
-            val newer = Updater.newerThanCurrent(this, info) ?: return@check
-            runOnUiThread {
-                if (isFinishing) return@runOnUiThread
-                val raw = DeviceBridge(this).updateInfo()
-                if (newer.force) startActivity(Intent(this, UpdateActivity::class.java).putExtra("payload", raw))
-                else if (::web.isInitialized && !webReleased) web.evaluateJavascript("window.BOTV_UPDATE&&BOTV_UPDATE($raw)", null)
-            }
-        }
     }
 
     private fun createWeb() {
@@ -91,6 +54,24 @@ open class MainActivity : Activity() {
         web = WebView(this).apply {
             WebShell.configureSettings(this, this@MainActivity)
             addJavascriptInterface(DeviceBridge(this@MainActivity, false, this), "BOTVNative")
+            // TV 端监听品牌区长按（屏幕顶部 12% 以内），重建 WebView 后仍生效
+            if (DeviceBridge.isTv(this@MainActivity)) {
+                setOnTouchListener { _, event ->
+                    when (event.action) {
+                        android.view.MotionEvent.ACTION_DOWN ->
+                            brandPressTime = if (event.y < resources.displayMetrics.heightPixels * 0.12f)
+                                System.currentTimeMillis() else 0L
+                        android.view.MotionEvent.ACTION_UP -> {
+                            if (brandPressTime > 0 && System.currentTimeMillis() - brandPressTime >= 1500L) {
+                                startActivity(Intent(this@MainActivity, ParentActivity::class.java))
+                            }
+                            brandPressTime = 0
+                        }
+                        android.view.MotionEvent.ACTION_CANCEL -> brandPressTime = 0
+                    }
+                    false
+                }
+            }
         }
         setContentView(web)
         // 清理缓存 + 版本号 cache-busting，覆盖安装后强制刷新
@@ -100,93 +81,29 @@ open class MainActivity : Activity() {
         webReleased = false
     }
 
-    /** TV端家长控制快捷面板：长按品牌区 1.5s 或按 MENU 键唤出 */
-    private var quickPanel: PopupWindow? = null
-    private val quickPanelThreshold = 1500L
-    
-    private fun getQuickPanel(): PopupWindow? = quickPanel
-    private fun setQuickPanel(pw: PopupWindow?) { quickPanel = pw }
-    
-    /** 供 GateService 调用：获取 WebView 引用 */
-    internal fun getWebView(): WebView? = web
-
-    private fun showQuickPanel() {
-        if (quickPanel?.isShowing == true) return
-        val ctx = this@MainActivity
-        val p = TvUi.palette(ctx)
-        val container = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(p.surface)
-            setPadding(TvUi.dp(ctx, 24), TvUi.dp(ctx, 20), TvUi.dp(ctx, 24), TvUi.dp(ctx, 20))
-            // 圆角
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(p.surface)
-                cornerRadius = TvUi.dp(ctx, 20).toFloat()
-            }
-        }
-        val title = TextView(ctx).apply {
-            text = "家长快捷控制"
-            textSize = 22f
-            setTextColor(p.text)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, TvUi.dp(ctx, 16))
-        }
-        container.addView(title)
-
-        val btns = arrayOf(
-            "临时解锁 30 分钟" to "quickUnlock(30)",
-            "临时解锁 60 分钟" to "quickUnlock(60)",
-            "立即锁定" to "quickLock()",
-            "恢复规则" to "quickCancel()",
-            "关闭管控" to "quickIndefinite()"
-        )
-        for ((label, js) in btns) {
-            val btn = TvUi.button(ctx, label, true) {
-                // 调用 WebView JS 接口
-                web.evaluateJavascript("window.BOTVNative.$js", null)
-                quickPanel?.dismiss()
-            }
-            container.addView(btn, LinearLayout.LayoutParams(
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = TvUi.dp(ctx, 10) })
-        }
-
-        val closeBtn = TvUi.button(ctx, "取消", false) { quickPanel?.dismiss() }
-        container.addView(closeBtn, LinearLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = TvUi.dp(ctx, 10) })
-
-        val pw = PopupWindow(
-            container,
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            true
-        )
-        pw.setBackgroundDrawable(ColorDrawable(0))
-        pw.elevation = 20f
-        pw.isFocusable = true
-        pw.isOutsideTouchable = true
-        pw.setOnDismissListener { }
-        setQuickPanel(pw)
-
-        // 显示在屏幕底部中央
-        val root = window.decorView.findViewById<android.view.ViewGroup>(android.R.id.content)
-        quickPanel?.showAtLocation(root, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 0, TvUi.dp(ctx, 60))
+    @Suppress("DEPRECATION")
+    private fun applyImmersive() {
+        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            or View.SYSTEM_UI_FLAG_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersive()
+    }
+
+    /** 供 GateService 调用：安全获取可用的 WebView 引用 */
+    internal fun getWebView(): WebView? = if (::web.isInitialized && !webReleased) web else null
 
     override fun onStop() {
         super.onStop()
         MediaPause.release(this)
         AudioPlayer.stop()
-        // 正在等原生输入页（填空题）回传答案时不能销毁 WebView：
-        // 输入页会把结果写回当前 WebView，destroy() 后 JS 上下文消失，
-        // AnswerInput 的重投全部落在死实例上，表现为「点确定回到题目还是空的」。
-        val awaitingInput = AnswerInput.active
-        if (DeviceBridge.isTv(this) && ::web.isInitialized && !webReleased && !awaitingInput) {
+        if (DeviceBridge.isTv(this) && ::web.isInitialized && !webReleased) {
             (web.parent as? android.view.ViewGroup)?.removeView(web)
             web.destroy()
             webReleased = true
@@ -210,24 +127,33 @@ open class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // 只要回到答题页就立即清除家长免密态，下次进入家长中心必须重新输密码
+        AdminAuth.clearVerified()
         if (Prefs.onboarded(this)) GateService.ensureRunning(this, "app")
         if (this is GateActivity && !DeviceRuntime.learning.status().optBoolean("free")) MediaPause.pause(this)
         if (webReleased) createWeb()
         checkCrashReport()
-        checkUpdate()
         if (::web.isInitialized && !webReleased) web.evaluateJavascript("window.BOTV_RESUME&&BOTV_RESUME()", null)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // 手机 / 平板的回车键交给网页输入框
         if (!DeviceBridge.isTv(this) && event.keyCode == KeyEvent.KEYCODE_ENTER) return super.dispatchKeyEvent(event)
-        // TV 端 MENU 键唤出快捷面板
+        // TV 端 MENU 键直达原生家长中心（需输密码）
         if (DeviceBridge.isTv(this) && event.keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_DOWN) {
-            showQuickPanel()
+            startActivity(Intent(this, ParentActivity::class.java))
             return true
         }
         val view = if (::web.isInitialized && !webReleased) web else null
         return remote.handle(view, event) || super.dispatchKeyEvent(event)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        // 兜底拦截平板侧滑返回手势，交由前端根据剩余时长决定是否允许退出
+        if (::web.isInitialized && !webReleased) {
+            web.evaluateJavascript("window.TV&&TV.back()", null)
+        }
     }
 
     override fun onDestroy() {
