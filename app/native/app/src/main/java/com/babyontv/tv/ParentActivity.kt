@@ -67,12 +67,19 @@ class ParentActivity : Activity() {
         val p = TvUi.palette(this)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             gravity = if (tv) Gravity.CENTER_HORIZONTAL else Gravity.NO_GRAVITY
             setPadding(dp(24), dp(if (tv) 28 else 40), dp(24), dp(32))
             setBackgroundColor(p.bg)
         }
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(column, LinearLayout.LayoutParams(if (tv) dp(520) else -1, -2))
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+        content.addView(column, LinearLayout.LayoutParams(if (tv) dp(552) else -1, -2))
         fun text(value: String, size: Float, color: Int = p.text) = TextView(this).apply {
             text = value; textSize = size; setTextColor(color); setPadding(0, dp(8), 0, dp(8))
         }
@@ -139,17 +146,23 @@ class ParentActivity : Activity() {
             }
         }
         submit = TvUi.button(this, if (setup) "保存密码" else "验证并进入家长中心", true) { go() }
-        column.addView(submit, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(4) })
+        column.addView(submit, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(6) })
         (if (setup) confirm else secret).setOnEditorActionListener { _, _, _ -> go(); true }
         if (!setup || changing) {
             column.addView(TvUi.button(this, if (changing) "取消" else "返回答题") {
                 if (changing) showHub() else { AdminAuth.clearVerified(); startActivity(Intent(this, MainActivity::class.java)); finish() }
-            }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(12) })
+            }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(16) })
         }
         if (setup && !changing) {
             column.addView(text(if (tv) "之后在学习页最上方连续短按遥控器 ↑ 5 次，可重新打开家长中心。" else "之后在学习页点右上角「家长」按钮，可重新打开家长中心。", 14f, p.text2))
         }
-        setContentView(ScrollView(this).apply { isFillViewport = true; setBackgroundColor(p.bg); addView(content) })
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            clipChildren = false
+            clipToPadding = false
+            setBackgroundColor(p.bg)
+            addView(content)
+        })
         secret.requestFocus()
     }
 

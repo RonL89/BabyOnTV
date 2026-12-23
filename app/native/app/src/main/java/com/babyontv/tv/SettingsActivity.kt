@@ -56,10 +56,11 @@ class SettingsActivity : Activity() {
         root.addView(header)
 
         // 权限列表：整行可选中，遥控器上下移动焦点、确定跳系统设置页
-        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val scroll = ScrollView(this).apply { isFillViewport = true; clipChildren = false; clipToPadding = false }
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(40), dp(12), dp(40), dp(8))
+            clipChildren = false; clipToPadding = false
+            setPadding(dp(if (tv) 56 else 40), dp(12), dp(if (tv) 56 else 40), dp(12))
         }
         scroll.addView(list)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
