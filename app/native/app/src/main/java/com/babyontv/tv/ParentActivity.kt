@@ -31,6 +31,7 @@ class ParentActivity : Activity() {
     private var stoppedAt = 0L
     private var statusRefresh: (() -> Unit)? = null
     private val tv get() = DeviceBridge.isTv(this)
+    private val large get() = TvUi.isLargeScreen(this)
     private val narrow get() = !tv && resources.configuration.screenWidthDp < 720
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -187,12 +188,12 @@ class ParentActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        titleRow.addView(TvUi.text(this, "家长中心", if (tv) 30f else 24f, p.text, true),
+        titleRow.addView(TvUi.text(this, "家长中心", if (large) 30f else 24f, p.text, true),
             LinearLayout.LayoutParams(0, -2, 1f))
-        titleRow.addView(TvUi.text(this, "v${BuildConfig.VERSION_NAME}", if (tv) 14f else 12f, p.text3))
+        titleRow.addView(TvUi.text(this, "v${BuildConfig.VERSION_NAME}", if (large) 15f else 12f, p.text3))
         root.addView(titleRow)
 
-        val statusLine = TvUi.text(this, "", if (tv) 16f else 14f, p.text2)
+        val statusLine = TvUi.text(this, "", if (large) 17f else 14f, p.text2)
         root.addView(statusLine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(12) })
 
         fun refreshStatus() {
@@ -218,7 +219,7 @@ class ParentActivity : Activity() {
         statusRefresh = ::refreshStatus
 
         fun sectionTitle(label: String) {
-            root.addView(TvUi.text(this, label, if (tv) 14f else 13f, p.text3, true),
+            root.addView(TvUi.text(this, label, if (large) 15f else 13f, p.text3, true),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14); bottomMargin = dp(8) })
         }
 

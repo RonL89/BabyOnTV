@@ -89,12 +89,16 @@ object TvUi {
         if (bold) paint.isFakeBoldText = size >= 24
     }
 
+    fun isLargeScreen(context: Context): Boolean =
+        DeviceBridge.isTv(context) || context.resources.configuration.smallestScreenWidthDp >= 600
+
     fun button(context: Context, label: String, primary: Boolean = false, action: () -> Unit): Button = Button(context).apply {
         val p = palette(context)
         val tv = DeviceBridge.isTv(context)
-        text = label; textSize = if (tv) 18f else 16f; isAllCaps = false; elevation = 0f; stateListAnimator = null
+        val large = isLargeScreen(context)
+        text = label; textSize = if (large) 18f else 16f; isAllCaps = false; elevation = 0f; stateListAnimator = null
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        minWidth = 0; minimumWidth = 0; minHeight = dp(context, 48); minimumHeight = dp(context, 48)
+        minWidth = 0; minimumWidth = 0; minHeight = dp(context, if (large) 52 else 48); minimumHeight = dp(context, if (large) 52 else 48)
         setPadding(dp(context, 26), dp(context, 10), dp(context, 26), dp(context, 10))
         isFocusable = true
         isFocusableInTouchMode = true
@@ -125,7 +129,7 @@ object TvUi {
             addState(intArrayOf(), shape(context, p.surface, 14))
         }
         edit.setTextColor(p.text); edit.setHintTextColor(p.text3)
-        edit.textSize = if (DeviceBridge.isTv(context)) 20f else 17f
+        edit.textSize = if (isLargeScreen(context)) 20f else 17f
         edit.setPadding(dp(context, 18), dp(context, 16), dp(context, 18), dp(context, 16))
     }
 

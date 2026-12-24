@@ -362,19 +362,44 @@ html[data-mode="light"] .btn-ghost { color: #555; border-color: #ccc; }
 }
 .toast.show { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
 
+/* 平板横屏 / 宽屏触屏设备大字号适配 */
+@media (min-width: 761px) {
+  html.mobile-device .topbar { padding: 18px 32px; }
+  html.mobile-device .logo { width: 44px; height: 44px; margin-right: 12px; }
+  html.mobile-device .brand-text { font-size: 24px; }
+  html.mobile-device .pill, html.mobile-device .clock { font-size: 17px; padding: 8px 18px; }
+  html.mobile-device .parent-entry { font-size: 17px; padding: 9px 22px; margin-left: 14px; }
+  html.mobile-device .screen { padding: 88px 0 28px; }
+  html.mobile-device .crumb-main { font-size: 20px; }
+  html.mobile-device .counter b { font-size: 30px; }
+  html.mobile-device .counter i { font-size: 20px; }
+  html.mobile-device .qcard { padding: 40px 40px 36px; border-radius: 24px; }
+  html.mobile-device .question { font-size: 40px; }
+  html.mobile-device .question.long { font-size: 32px; }
+  html.mobile-device .question.longer { font-size: 26px; }
+  html.mobile-device .speak-btn { width: 60px; height: 60px; font-size: 26px; }
+  html.mobile-device .option { min-height: 180px; padding: 30px 20px; font-size: 48px; border-radius: 20px; }
+  html.mobile-device .option .letter { width: 46px; height: 46px; font-size: 20px; margin-bottom: 16px; }
+  html.mobile-device .options.compact .option { font-size: 32px; }
+  html.mobile-device .fb-title { font-size: 22px; }
+  html.mobile-device .fb-answer { font-size: 18px; }
+  html.mobile-device .btn { font-size: 20px; padding: 16px 30px; }
+}
+
 /* 手机 / 竖屏平板 */
 @media (max-width: 760px) {
   .topbar { padding: 12px 16px; }
-  .logo { width: 32px; height: 32px; margin-right: 8px; }
-  .brand-text { font-size: 16px; }
-  .pill { font-size: 13px; padding: 5px 12px; margin-right: 8px; }
+  .logo { width: 34px; height: 34px; margin-right: 8px; }
+  .brand-text { font-size: 18px; }
+  .pill { font-size: 14px; padding: 6px 12px; margin-right: 8px; }
+  .parent-entry { font-size: 15px; padding: 7px 16px; }
   .clock { display: none; }
-  .screen { padding: 64px 0 24px; }
+  .screen { padding: 68px 0 24px; }
   .quiz-wrap, .quiz-wrap.fullscreen { padding: 12px 16px 32px; min-height: 76vh; }
-  .qcard { padding: 22px 18px; border-radius: 16px; }
-  .q-head-row { margin-bottom: 20px; }
-  .question, .question.long, .question.longer { font-size: 22px; text-align: left; }
-  .speak-btn { width: 42px; height: 42px; font-size: 18px; margin-left: 10px; }
+  .qcard { padding: 24px 18px; border-radius: 18px; }
+  .q-head-row { margin-bottom: 22px; }
+  .question, .question.long, .question.longer { font-size: 25px; text-align: left; }
+  .speak-btn { width: 46px; height: 46px; font-size: 20px; margin-left: 10px; }
   .options {
     -webkit-flex-direction: column; flex-direction: column;
     margin: 0;
@@ -383,10 +408,10 @@ html[data-mode="light"] .btn-ghost { color: #555; border-color: #ccc; }
     -webkit-flex: none; flex: none;
     -webkit-flex-direction: row; flex-direction: row;
     -webkit-justify-content: flex-start; justify-content: flex-start;
-    margin: 0 0 12px 0;
-    min-height: 60px; padding: 14px 16px; font-size: 20px; text-align: left;
+    margin: 0 0 14px 0;
+    min-height: 68px; padding: 16px 18px; font-size: 24px; text-align: left;
   }
-  .option .letter { width: 30px; height: 30px; font-size: 14px; margin-bottom: 0; margin-right: 12px; }
-  .pair-qr img { width: 200px; height: 200px; }
-  .pair-url { font-size: 17px; }
+  .option .letter { width: 34px; height: 34px; font-size: 15px; margin-bottom: 0; margin-right: 14px; }
+  .pair-qr img { width: 220px; height: 220px; }
+  .pair-url { font-size: 18px; }
 }

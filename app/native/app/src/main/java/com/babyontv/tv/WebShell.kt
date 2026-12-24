@@ -33,9 +33,10 @@ class WebShell(private val context: Context) {
         s.setSupportZoom(false)
         s.builtInZoomControls = false
         s.displayZoomControls = false
-        s.useWideViewPort = false
-        s.loadWithOverviewMode = false
-        web.setInitialScale(100)
+        val isTv = DeviceBridge.isTv(context)
+        s.useWideViewPort = !isTv
+        s.loadWithOverviewMode = !isTv
+        web.setInitialScale(if (isTv) 100 else 0)
         s.userAgentString = s.userAgentString + " BabyOnTV/" + BuildConfig.VERSION_NAME + " (Android)"
 
         web.webViewClient = object : WebViewClient() {
@@ -112,9 +113,10 @@ class WebShell(private val context: Context) {
             s.setSupportZoom(false)
             s.builtInZoomControls = false
             s.displayZoomControls = false
-            s.useWideViewPort = false
-            s.loadWithOverviewMode = false
-            web.setInitialScale(100)
+            val isTv = DeviceBridge.isTv(context)
+            s.useWideViewPort = !isTv
+            s.loadWithOverviewMode = !isTv
+            web.setInitialScale(if (isTv) 100 else 0)
             s.userAgentString = s.userAgentString + " BabyOnTV/" + BuildConfig.VERSION_NAME + " (Android)"
 
             web.webViewClient = object : WebViewClient() {
