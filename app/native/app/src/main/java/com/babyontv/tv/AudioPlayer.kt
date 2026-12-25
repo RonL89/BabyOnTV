@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import java.io.File
 
 /**
@@ -26,8 +28,12 @@ import java.io.File
 object AudioPlayer {
     /** 积压上限：遥控器连按方向键时避免语音排成长队 */
     private const val MAX_QUEUE = 6
+    /** 题干读完后自动衔接播报选项前的自然停顿（毫秒） */
+    private const val OPTION_AFTER_STEM_DELAY_MS = 1000L
 
     private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingAdvance: Runnable? = null
     private var player: MediaPlayer? = null
     private var current = ""
     private var app: Context? = null
@@ -48,20 +54,22 @@ object AudioPlayer {
         synchronized(lock) {
             app = context.applicationContext
             if (isForeground(filename)) {
-                // 题干与音效优先：打断当前朗读，丢掉还在排队的旧内容
+                // 题干与音效优先：打断当前朗读与等待，丢掉还在排队的旧内容
+                cancelPendingLocked()
                 queue.clear()
                 if (current == filename && player != null) return
                 startLocked(filename)
             } else {
                 // 选项音策略：
                 // 1. 若当前正在播题干/音效，只保留最新 1 条选项排队（覆盖旧排队项），绝不积压滞后；
-                // 2. 若当前已播完题干（正在播旧选项音或空闲），直接打断旧选项立刻播当前焦点，指哪读哪！
+                // 2. 若当前已播完题干（正在停顿等待、正在播旧选项音或空闲），直接打断并立刻播当前焦点，指哪读哪！
                 if (current == filename && player != null) return
                 if (player != null && isForeground(current)) {
                     queue.clear()
                     queue.add(filename)
                     Diag.info("Audio", "queue latest=" + filename)
                 } else {
+                    cancelPendingLocked()
                     queue.clear()
                     startLocked(filename)
                 }
@@ -82,12 +90,18 @@ object AudioPlayer {
 
     fun stop() {
         synchronized(lock) {
+            cancelPendingLocked()
             queue.clear()
             releaseLocked()
             current = ""
             currentFile = ""
             speaking = false
         }
+    }
+
+    private fun cancelPendingLocked() {
+        pendingAdvance?.let { mainHandler.removeCallbacks(it) }
+        pendingAdvance = null
     }
 
     private fun releaseLocked() {
@@ -153,7 +167,23 @@ object AudioPlayer {
                         player = null
                         Diag.info("Audio", "play done file=" + filename + " queued=" + queue.size)
                         try { mp.release() } catch (_: Exception) { }
-                        advanceLocked()
+                        if (queue.isNotEmpty() && isForeground(filename) && !isForeground(queue[0])) {
+                            // 题干读完后停顿 1 秒再自动播报当前选中的选项，听感更自然；停顿期间按键随时可打断
+                            current = ""
+                            currentFile = ""
+                            speaking = false
+                            cancelPendingLocked()
+                            val task = Runnable {
+                                synchronized(lock) {
+                                    pendingAdvance = null
+                                    if (player == null && queue.isNotEmpty()) advanceLocked()
+                                }
+                            }
+                            pendingAdvance = task
+                            mainHandler.postDelayed(task, OPTION_AFTER_STEM_DELAY_MS)
+                        } else {
+                            advanceLocked()
+                        }
                     }
                 }
             }

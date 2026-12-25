@@ -21,6 +21,10 @@
         <div class="q-head-row"><p class="question" id="qText"></p><button class="speak-btn focusable" id="speakBtn" data-action="speak" aria-label="再读一遍" title="再读一遍">🔊</button></div>
         <div class="q-meta"><span id="qDots"></span><span id="qPool"></span></div>
         <div class="options" id="qOptions"></div>
+        <div class="touch-confirm" id="touchConfirm">
+          <button class="btn btn-primary focusable touch-confirm-btn" id="touchConfirmBtn" data-action="submit" type="button">确认答案</button>
+          <span class="touch-confirm-hint" id="touchConfirmHint">再点一次已选选项或点此确认</span>
+        </div>
         <div class="feedback" id="qFeedback" role="status" aria-live="polite"><div class="fb-icon" id="fbIcon"></div><div class="fb-body"><div class="fb-title" id="fbTitle"></div><div class="fb-answer" id="fbAnswer"></div><div class="fb-tip" id="fbTip"></div></div><button class="btn btn-primary focusable" id="fbNext" data-action="next">继续</button></div>
       </div>
     </div>

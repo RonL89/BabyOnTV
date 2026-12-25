@@ -153,6 +153,7 @@
     if (window._pendingInput) { state.draft = { nonce: round.nonce, text: window._pendingInput.text || '', drawing: window._pendingInput.drawing || '' }; window._pendingInput = null; }
     else if (!state.draft || state.draft.nonce !== round.nonce) state.draft = { nonce: round.nonce, text: '', drawing: '' };
     state.selected = [];
+    updateTouchConfirm();
     $('qText').textContent = item.q;
     $('qIndex').textContent = round.mode === 'streak' ? round.streak : round.mode === 'practice' ? round.answered + 1 : Math.min(round.answered + 1, round.target);
     $('qTotal').textContent = round.mode === 'practice' ? '题' : '/ ' + round.target;
@@ -206,6 +207,12 @@
     var button = document.createElement('button'); button.className = 'btn btn-primary focusable answer-submit';
     button.setAttribute('data-action', 'submit'); button.textContent = value; parent.appendChild(button);
   }
+  function updateTouchConfirm() {
+    var box = $('touchConfirm');
+    if (!box) return;
+    var showBox = !isTv() && state.round && state.round.question && state.round.question.type !== 'multiple' && state.round.question.type !== 'text' && state.round.question.type !== 'subjective' && !state.feedback && state.selected.length > 0;
+    box.className = 'touch-confirm' + (showBox ? ' show' : '');
+  }
   function choose(index) {
     if (state.busy || !state.round) return;
     if (state.round.question.type === 'multiple') {
@@ -215,6 +222,19 @@
       all('#qOptions [data-opt]').forEach(function (el) {
         el.classList.toggle('selected', state.selected.indexOf(+el.getAttribute('data-opt')) >= 0);
       });
+    } else if (!isTv()) {
+      // 平板/手机触屏：第 1 下选中并立即朗读该选项，第 2 下再点已选选项（或点「确认答案」）才提交
+      if (state.selected.length === 1 && state.selected[0] === index) {
+        submit();
+        return;
+      }
+      state.selected = [index];
+      all('#qOptions [data-opt]').forEach(function (el) {
+        el.classList.toggle('selected', +el.getAttribute('data-opt') === index);
+      });
+      stopAudio();
+      speakOption(index);
+      updateTouchConfirm();
     } else { state.selected = [index]; submit(); }
   }
   function submit() {
@@ -247,6 +267,7 @@
   }
   // 答题结果显示在题目下方，孩子看完后自己按「继续」进入下一题
   function showFeedback(result, item, written) {
+    updateTouchConfirm();
     var box = $('qFeedback'), right = !!result.correct;
     var title = right ? phrase(state.config.praisePhrases, PRAISE) : phrase(state.config.encouragePhrases, ENCOURAGE);
     if (right && state.round && state.round.mode !== 'practice' && result.next && result.next.streak >= 3) title = '连续答对 ' + result.next.streak + ' 题！' + title;
@@ -410,7 +431,8 @@
     if (!isTv()) return;
     var list = focusables();
     for (var i = 0; i < list.length; i++) {
-      if (list[i].hasAttribute('data-opt')) { setFocus(i, true); return; }
+      // 电视端默认聚焦第一个选项（A）并入队朗读，底层播放器会在题干读完停顿 1 秒后自动衔接播报
+      if (list[i].hasAttribute('data-opt')) { setFocus(i, false); return; }
     }
     setFocus(0, true);
   }

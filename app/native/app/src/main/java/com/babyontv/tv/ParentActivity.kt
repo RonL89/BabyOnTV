@@ -2,12 +2,15 @@ package com.babyontv.tv
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
 import android.webkit.WebView
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -66,12 +69,13 @@ class ParentActivity : Activity() {
         statusRefresh = null
         page = if (changing) Page.CHANGE_PWD else Page.AUTH
         val p = TvUi.palette(this)
+        val showQr = tv && !setup && !changing
         val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = if (showQr) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            gravity = if (tv) Gravity.CENTER_HORIZONTAL else Gravity.NO_GRAVITY
-            setPadding(dp(24), dp(if (tv) 28 else 40), dp(24), dp(32))
+            gravity = if (showQr) Gravity.CENTER else if (tv) Gravity.CENTER_HORIZONTAL else Gravity.NO_GRAVITY
+            setPadding(dp(if (showQr) 48 else 24), dp(if (tv) 28 else 40), dp(if (showQr) 48 else 24), dp(32))
             setBackgroundColor(p.bg)
         }
         val column = LinearLayout(this).apply {
@@ -80,7 +84,7 @@ class ParentActivity : Activity() {
             clipToPadding = false
             setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        content.addView(column, LinearLayout.LayoutParams(if (tv) dp(552) else -1, -2))
+        content.addView(column, LinearLayout.LayoutParams(if (showQr) dp(440) else if (tv) dp(552) else -1, -2))
         fun text(value: String, size: Float, color: Int = p.text) = TextView(this).apply {
             text = value; textSize = size; setTextColor(color); setPadding(0, dp(8), 0, dp(8))
         }
@@ -156,6 +160,54 @@ class ParentActivity : Activity() {
         }
         if (setup && !changing) {
             column.addView(text(if (tv) "之后在学习页最上方连续短按遥控器 ↑ 5 次，可重新打开家长中心。" else "之后在学习页点右上角「家长」按钮，可重新打开家长中心。", 14f, p.text2))
+        }
+        if (showQr) {
+            val qrCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(24), dp(22), dp(24), dp(22))
+                background = GradientDrawable().apply {
+                    setColor(p.surface)
+                    cornerRadius = dp(18).toFloat()
+                    setStroke(dp(1), p.surface2)
+                }
+            }
+            qrCard.addView(TvUi.text(this, "手机扫码直接管理", 20f, p.text, true).apply {
+                gravity = Gravity.CENTER
+            })
+            val conn = DeviceRuntime.connection(this)
+            val ip = conn.optString("ip", "")
+            val port = conn.optInt("port", 8099)
+            if (ip.isNotEmpty()) {
+                val url = "http://$ip:$port/admin/"
+                val qrBox = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    background = GradientDrawable().apply {
+                        setColor(Color.WHITE)
+                        cornerRadius = dp(14).toFloat()
+                    }
+                }
+                val qrImg = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    try {
+                        setImageBitmap(QrCode.bitmap(url, 8, 4))
+                    } catch (_: Throwable) { }
+                }
+                qrBox.addView(qrImg, LinearLayout.LayoutParams(dp(208), dp(208)))
+                qrCard.addView(qrBox, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
+                qrCard.addView(TvUi.text(this, url, 15f, p.warn, true).apply {
+                    gravity = Gravity.CENTER
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+                qrCard.addView(TvUi.text(this, "手机扫码后输入管理密码即可操作\n（需与电视连接同一 Wi-Fi）", 13f, p.text2).apply {
+                    gravity = Gravity.CENTER
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            } else {
+                qrCard.addView(TvUi.text(this, "未连接 Wi-Fi\n暂无法使用手机扫码管理", 15f, p.text2).apply {
+                    gravity = Gravity.CENTER
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24); bottomMargin = dp(16) })
+            }
+            content.addView(qrCard, LinearLayout.LayoutParams(dp(300), -2).apply { leftMargin = dp(40) })
         }
         setContentView(ScrollView(this).apply {
             isFillViewport = true

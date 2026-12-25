@@ -239,8 +239,37 @@ html[data-mode="light"] .option {
 html[data-mode="light"] .option .letter {
   background: #e2dbd0; color: #555;
 }
-.option.selected { border-color: #ff8a3d; }
-.option.selected .letter { background: #ff8a3d; color: #fff; }
+.option.selected {
+  border-color: #ff9c42;
+  background: #332c28;
+  box-shadow: 0 0 0 4px rgba(255, 138, 61, 0.42);
+  -webkit-transform: scale(1.02);
+  transform: scale(1.02);
+}
+html[data-mode="light"] .option.selected { background: #fff4ec; }
+.option.selected .letter { background: #d95700; color: #ffffff; }
+.touch-confirm {
+  display: none;
+  margin-top: 22px;
+  text-align: center;
+}
+.touch-confirm.show {
+  display: -webkit-flex; display: flex;
+  -webkit-flex-direction: column; flex-direction: column;
+  -webkit-align-items: center; align-items: center;
+}
+.touch-confirm-btn {
+  min-width: 220px;
+  padding: 16px 38px;
+  font-size: 20px;
+  border-radius: 16px;
+}
+.touch-confirm-hint {
+  margin-top: 8px;
+  font-size: 14px;
+  color: #9aa3b5;
+}
+html[data-mode="light"] .touch-confirm-hint { color: #777; }
 .option.right { border-color: #4cc27e !important; background: rgba(76, 194, 126, 0.22) !important; }
 .option.right .letter { background: #4cc27e; color: #fff; }
 .option.wrong { border-color: #e0685c !important; background: rgba(224, 104, 92, 0.18) !important; opacity: 0.85; }
