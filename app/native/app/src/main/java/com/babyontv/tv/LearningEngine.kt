@@ -157,14 +157,16 @@ class LearningEngine(private val store: LocalStore) {
         val o = override()
         val free = freeNow(c)
         val freeQuota = number("free_quota_ms")
+        val dailyMin = c.getLong("dailyMinutes")
+        val unlimitedDaily = dailyMin >= 480L
         val reason = when {
             o?.optString("mode") == "lock" -> "locked"
             free -> ""
-            freeQuota > 0 -> ""   // 每日默认免费时长还有余额，放行
-            used >= c.getLong("dailyMinutes") * 60000 -> "quota"
+            !unlimitedDaily && used >= dailyMin * 60000 -> "quota"
             c.optString("scheduleMode", "allow") != "control" && !inWindow(c) -> "schedule"
-            // 已达组数上限：用完最后一组的奖励时间再锁，但不再允许继续答题卷得更多时间
-            rounds >= c.getInt("roundsPerDay") && remaining <= 0 -> "rounds"
+            // 已达组数上限：用完最后一组的奖励时间再锁，但不再允许继续答题换取更多时间
+            rounds >= c.getInt("roundsPerDay") && remaining <= 0 && freeQuota <= 0 -> "rounds"
+            freeQuota > 0 -> ""   // 允许时段与每日上限内，消耗每日默认免费时长
             rounds >= c.getInt("roundsPerDay") -> ""   // 达组但还有剩余时间，用完才锁
             remaining > 0 -> ""
             else -> "timeup"
@@ -195,8 +197,9 @@ class LearningEngine(private val store: LocalStore) {
             if (pendingUsageMs >= 30000 || freeQuotaNow - freeConsumed <= 0) flushUsage()
             return
         }
-        val amount = min(milliseconds.coerceIn(0, 5000), min(number("credit_ms"),
-            (store.config().getLong("dailyMinutes") * 60000 - number("used_ms")).coerceAtLeast(0)))
+        val dailyMin = store.config().getLong("dailyMinutes")
+        val cap = if (dailyMin >= 480L) Long.MAX_VALUE else (dailyMin * 60000 - number("used_ms")).coerceAtLeast(0)
+        val amount = min(milliseconds.coerceIn(0, 5000), min(number("credit_ms"), cap))
         if (amount <= 0) { flushUsage(); return }
         val db = store.writableDatabase
         db.beginTransaction()
@@ -263,17 +266,11 @@ class LearningEngine(private val store: LocalStore) {
         if (st.getString("reason") == "locked") return JSONObject().put("blocked", "locked").put("status", st)
         if (st.optBoolean("free") && c.getString("playMode") != "practice")
             return JSONObject().put("free", true).put("status", st)
-        val feedbackId = store.get("review_feedback")
-        val feedback = feedbackId.takeIf { it.isNotEmpty() }?.let { store.review(it) }
-        if (feedback?.optString("state") == "graded") return JSONObject().put("reviewed", true).put("status", st)
-            .put("reviewId", feedbackId).put("score", feedback.getDouble("score"))
-            .put("feedback", feedback.optString("feedback")).put("result", feedback.getJSONObject("result"))
         if (c.getString("playMode") != "practice" && st.getString("reason") in listOf("quota", "rounds", "schedule"))
             return JSONObject().put("blocked", st.getString("reason")).put("status", st)
-        if (st.optLong("remainingSeconds") > 0 && c.getString("playMode") != "practice")
+        if ((st.optLong("remainingSeconds") > 0 || st.optLong("freeQuotaSeconds") > 0) && c.getString("playMode") != "practice")
             return JSONObject().put("watching", true).put("status", st)
         var round = active()
-        if (round?.has("pendingReview") == true) return JSONObject().put("pending", true).put("reviewId", round.getString("pendingReview")).put("status", st)
         if (round != null && round.optInt("answered") == 0 && round.getJSONObject("rules").optInt("version") != c.optInt("version")) round = null
         if (round == null || round.optString("mode") != c.getString("playMode")) {
             round = JSONObject().put("id", UUID.randomUUID().toString()).put("mode", c.getString("playMode"))
@@ -283,54 +280,6 @@ class LearningEngine(private val store: LocalStore) {
             store.set("active_round", round.toString())
         }
         return publicRound(round)
-    }
-
-    @Synchronized
-    fun acknowledgeReview(id: String): JSONObject {
-        if (store.get("review_feedback") == id) store.set("review_feedback", "")
-        return JSONObject().put("ok", true).put("status", status())
-    }
-
-    /** 孩子不想继续等 AI/家长批改时，放弃这道题的批改并进入下一题。 */
-    @Synchronized
-    fun skipPending(): JSONObject {
-        val round = active() ?: return JSONObject().put("error", "round_missing")
-        val id = round.optString("pendingReview")
-        if (id.isEmpty()) return JSONObject().put("pending", false).put("status", status())
-        store.review(id)?.let {
-            it.put("state", "skipped").put("feedback", "孩子选择先跳过，等待家长处理").put("skippedAt", System.currentTimeMillis())
-            store.saveReview(it)
-        }
-        round.remove("pendingReview")
-        nextQuestion(round)
-        store.set("active_round", round.toString())
-        store.logEvent("review_skipped", JSONObject().put("id", id))
-        Diag.warn("Quiz", "review skipped id=$id")
-        return publicRound(round)
-    }
-
-    @Synchronized
-    fun grade(reviewId: String, score: Double, feedback: String, source: String): JSONObject {
-        require(score.isFinite() && score in 0.0..100.0) { "分数需要在 0–100 之间" }
-        val review = store.review(reviewId) ?: throw IllegalArgumentException("待批题目不存在")
-        require(review.getString("state") != "skipped") { "这道题已被跳过，不再批改" }
-        if (review.getString("state") == "graded") return review
-        val settings = JSONObject(store.get("grading_settings", "{}"))
-        val threshold = settings.optDouble("passScore", 60.0)
-        val db = store.writableDatabase
-        db.beginTransaction()
-        try {
-            val quality = when { score < threshold -> 1; score >= 90 -> 5; score >= 75 -> 4; else -> 3 }
-            val result = answer(review.getJSONObject("input"), score >= threshold, quality)
-            require(!result.has("error") && !result.has("blocked")) { "当前任务暂不可结算，请在可用时段重试" }
-            review.put("state", "graded").put("score", score).put("feedback", feedback.take(5000))
-                .put("source", source).put("gradedAt", System.currentTimeMillis()).put("result", result)
-            store.saveReview(review)
-            store.set("review_feedback", reviewId)
-            store.logEvent("review_graded", JSONObject().put("id", reviewId).put("score", score).put("source", source))
-            db.setTransactionSuccessful()
-            return review
-        } finally { db.endTransaction() }
     }
 
     private fun normalize(value: String): String = Normalizer.normalize(value.trim(), Normalizer.Form.NFKC)
@@ -424,8 +373,9 @@ class LearningEngine(private val store: LocalStore) {
                 var grant = 0L
                 if (passed) {
                     val requested = if (rules.optBoolean("difficultyRewardEnabled")) round.getLong("earnedMs") else rules.getLong("sessionMinutes") * 60000
-                    val budget = store.config().getLong("dailyMinutes") * 60000 - number("used_ms") - number("credit_ms")
-                    grant = min(requested, budget.coerceAtLeast(0))
+                    val dailyMin = store.config().getLong("dailyMinutes")
+                    val budget = if (dailyMin >= 480L) requested else (dailyMin * 60000 - number("used_ms") - number("credit_ms")).coerceAtLeast(0)
+                    grant = min(requested, budget)
                     put("credit_ms", number("credit_ms") + grant)
                     store.logEvent("quiz_pass", JSONObject().put("roundId", round.getString("id")).put("minutes", grant / 60000.0))
                 }

@@ -111,6 +111,23 @@ html.mobile-device .parent-entry { display: inline-block; }
 }
 .crumb-main { font-size: 18px; color: #9aa3b5; }
 html[data-mode="light"] .crumb-main { color: #666; }
+.progress-right {
+  display: -webkit-flex; display: flex;
+  -webkit-align-items: center; align-items: center;
+}
+.star-bar {
+  display: -webkit-flex; display: flex;
+  -webkit-align-items: center; align-items: center;
+  margin-right: 12px;
+}
+.star-dot {
+  font-size: 22px;
+  line-height: 1;
+  color: #3a4258;
+  margin-left: 4px;
+}
+html[data-mode="light"] .star-dot { color: #d6cfc4; }
+.star-dot.lit { color: #ffb74d; }
 .counter b { font-size: 26px; color: #ff8a3d; }
 .counter i { font-style: normal; color: #8c95a8; font-size: 18px; margin-left: 2px; }
 
@@ -161,6 +178,7 @@ html.tv-device .logo { width: 3.2vw; height: 3.2vw; min-width: 40px; min-height:
 html.tv-device .brand-text { font-size: 1.8vw; }
 html.tv-device .pill, html.tv-device .clock { font-size: 1.4vw; }
 html.tv-device .crumb-main { font-size: 1.6vw; }
+html.tv-device .star-dot { font-size: 2.0vw; margin-left: 0.35vw; }
 html.tv-device .counter b { font-size: 2.4vw; }
 html.tv-device .counter i { font-size: 1.6vw; }
 html.tv-device .qcard { padding: 3.2vh 3.5vw 3.2vh; border-radius: 1.8vw; }
@@ -285,6 +303,14 @@ html[data-mode="light"] .touch-confirm-hint { color: #777; }
 }
 html[data-mode="light"] .focused, html[data-mode="light"] .btn.focused {
   background: #fff4ec !important;
+}
+html[data-mode="light"] .btn-primary.focused {
+  background: #ff8a3d !important;
+  color: #ffffff !important;
+}
+html[data-mode="light"] .btn-danger.focused {
+  background: #e0685c !important;
+  color: #ffffff !important;
 }
 .option.focused .letter { background: #d95700; color: #ffffff; }
 

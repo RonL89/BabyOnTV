@@ -71,6 +71,39 @@ jobs:
               sys.exit(1)
           PY
 
+      # 前端语法与 Chrome 43 / ES5 兼容性守卫
+      - name: Verify web frontend & Chrome 43 compat
+        run: |
+          node --check app/web/assets/js/app.js
+          node --check app/web/assets/js/qrcode.js
+          node --check admin/assets/panel.js
+          python3 - <<'PY'
+          import re, sys
+          css = open("app/web/assets/css/tv.css", encoding="utf-8").read()
+          css_clean = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+          bad_css = [
+              ("CSS var()", r"\bvar\s*\("),
+              ("display: grid", r"display\s*:\s*grid\b"),
+              ("flex gap", r"(?<![-\w])gap\s*:"),
+              ("inset shorthand", r"(?<![-\w])inset\s*:"),
+              ("unprefixed blur", r"(?<!-webkit-)filter\s*:\s*blur\("),
+          ]
+          errs = []
+          for name, pat in bad_css:
+              if re.search(pat, css_clean):
+                  errs.append(f"tv.css contains forbidden Chrome 43 syntax: {name}")
+          for js_path in ("app/web/assets/js/app.js", "app/web/assets/js/qrcode.js"):
+              js = open(js_path, encoding="utf-8").read()
+              js_clean = re.sub(r"/\*.*?\*/|//[^\n]*|'[^'\\\n]*'|\"[^\"\\\n]*\"", "", js, flags=re.S)
+              for name, pat in [("const/let", r"\b(?:const|let)\s+"), ("arrow function", r"=>"), ("template literal", r"`")]:
+                  if re.search(pat, js_clean):
+                      errs.append(f"{js_path} contains forbidden ES6 syntax: {name}")
+          if errs:
+              print("\n".join(errs))
+              sys.exit(1)
+          print("Web syntax & Chrome 43 compatibility check passed.")
+          PY
+
       # 版本自动化：versionName=1.0.<run>，versionCode=10000+run
       - name: Compute version
         id: ver
@@ -144,25 +177,25 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      # 发布到 GitHub Releases，应用内 Updater 按 -TV- / -Mobile- 识别资产
+      # 发布到 GitHub Releases
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
-          name: 宝宝请听题 v${{ steps.ver.outputs.version }}
+          name: BabyOnTV v${{ steps.ver.outputs.version }}
           body: |
-            宝宝请听题 — 幼儿识字 / 英语 / 书写启蒙（离线语音）
+            宝宝请听题 — 3~6 岁电视 / 平板离线启蒙应用
 
             - 题库：识字 100 + 英语 100 + 书写 10，共 210 题
-            - 语音：832 个离线 mp3，题干/选项/对错音效全部本地播放，不依赖系统 TTS
-            - 管控：答题解锁、时段、加练、间隔复习与家长面板
+            - 语音：832 个离线 mp3，题干 / 选项 / 对错音效全部本地播放
+            - 管控：答题解锁、允许时段（支持晚 9 点后禁看）、原生 TV 家长中心与手机扫码 3 页管理面板
             - 包名：电视 `com.babyontv.tv`，手机/平板 `com.babyontv.mobile`
             - 签名：${{ steps.keystore.outputs.signed == 'true' && 'release keystore' || 'debug（未配置密钥）' }}
 
             下载：
-            - 电视：`BabyOnTV-TV-v${{ steps.ver.outputs.version }}.apk`
-            - 手机/平板：`BabyOnTV-Mobile-v${{ steps.ver.outputs.version }}.apk`
+            - 电视 / 盒子：`BabyOnTV-TV-v${{ steps.ver.outputs.version }}.apk`
+            - 手机 / 平板：`BabyOnTV-Mobile-v${{ steps.ver.outputs.version }}.apk`
 
             SHA256 见 `SHA256SUMS.txt`。
           files: dist/*

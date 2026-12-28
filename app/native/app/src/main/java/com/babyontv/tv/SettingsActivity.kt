@@ -33,6 +33,11 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DeviceRuntime.ensure(this)
+        if (AdminAuth.configured(this) && !AdminAuth.recentlyVerified()) {
+            startActivity(Intent(this, ParentActivity::class.java))
+            finish()
+            return
+        }
         if (tv) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         val p = TvUi.palette(this)
         window.decorView.setBackgroundColor(p.bg)

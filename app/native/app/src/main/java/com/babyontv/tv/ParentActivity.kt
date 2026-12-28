@@ -33,6 +33,8 @@ class ParentActivity : Activity() {
     private var web: WebView? = null
     private var stoppedAt = 0L
     private var statusRefresh: (() -> Unit)? = null
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var qrRetryTask: Runnable? = null
     private val tv get() = DeviceBridge.isTv(this)
     private val large get() = TvUi.isLargeScreen(this)
     private val narrow get() = !tv && resources.configuration.screenWidthDp < 720
@@ -59,7 +61,13 @@ class ParentActivity : Activity() {
         }
     }
 
+    private fun cancelQrRetry() {
+        qrRetryTask?.let { uiHandler.removeCallbacks(it) }
+        qrRetryTask = null
+    }
+
     private fun destroyWeb() {
+        cancelQrRetry()
         web?.destroy()
         web = null
     }
@@ -172,41 +180,54 @@ class ParentActivity : Activity() {
                     setStroke(dp(1), p.surface2)
                 }
             }
-            qrCard.addView(TvUi.text(this, "手机扫码直接管理", 20f, p.text, true).apply {
-                gravity = Gravity.CENTER
-            })
-            val conn = DeviceRuntime.connection(this)
-            val ip = conn.optString("ip", "")
-            val port = conn.optInt("port", 8099)
-            if (ip.isNotEmpty()) {
-                val url = "http://$ip:$port/admin/"
-                val qrBox = LinearLayout(this).apply {
+            fun populateQr(retryOnEmpty: Boolean) {
+                qrCard.removeAllViews()
+                qrCard.addView(TvUi.text(this, "手机扫码直接管理", 20f, p.text, true).apply {
                     gravity = Gravity.CENTER
-                    setPadding(dp(10), dp(10), dp(10), dp(10))
-                    background = GradientDrawable().apply {
-                        setColor(Color.WHITE)
-                        cornerRadius = dp(14).toFloat()
+                })
+                val conn = DeviceRuntime.connection(this)
+                val ip = conn.optString("ip", "")
+                val port = conn.optInt("port", 8099)
+                if (ip.isNotEmpty()) {
+                    val url = "http://$ip:$port/admin/"
+                    val qrBox = LinearLayout(this).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(dp(10), dp(10), dp(10), dp(10))
+                        background = GradientDrawable().apply {
+                            setColor(Color.WHITE)
+                            cornerRadius = dp(14).toFloat()
+                        }
+                    }
+                    val qrImg = ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        try {
+                            setImageBitmap(QrCode.bitmap(url, 8, 4))
+                        } catch (_: Throwable) { }
+                    }
+                    qrBox.addView(qrImg, LinearLayout.LayoutParams(dp(208), dp(208)))
+                    qrCard.addView(qrBox, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
+                    qrCard.addView(TvUi.text(this, url, 15f, p.warn, true).apply {
+                        gravity = Gravity.CENTER
+                    }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+                    qrCard.addView(TvUi.text(this, "手机扫码后输入管理密码即可操作\n（需与电视连接同一 Wi-Fi）", 13f, p.text2).apply {
+                        gravity = Gravity.CENTER
+                    }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+                } else {
+                    qrCard.addView(TvUi.text(this, if (retryOnEmpty) "正在获取 Wi-Fi 地址…" else "未连接 Wi-Fi\n暂无法使用手机扫码管理", 15f, p.text2).apply {
+                        gravity = Gravity.CENTER
+                    }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24); bottomMargin = dp(16) })
+                    if (retryOnEmpty) {
+                        cancelQrRetry()
+                        val task = Runnable {
+                            qrRetryTask = null
+                            if (!isFinishing && page == Page.AUTH) populateQr(false)
+                        }
+                        qrRetryTask = task
+                        uiHandler.postDelayed(task, 3000L)
                     }
                 }
-                val qrImg = ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    try {
-                        setImageBitmap(QrCode.bitmap(url, 8, 4))
-                    } catch (_: Throwable) { }
-                }
-                qrBox.addView(qrImg, LinearLayout.LayoutParams(dp(208), dp(208)))
-                qrCard.addView(qrBox, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
-                qrCard.addView(TvUi.text(this, url, 15f, p.warn, true).apply {
-                    gravity = Gravity.CENTER
-                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
-                qrCard.addView(TvUi.text(this, "手机扫码后输入管理密码即可操作\n（需与电视连接同一 Wi-Fi）", 13f, p.text2).apply {
-                    gravity = Gravity.CENTER
-                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-            } else {
-                qrCard.addView(TvUi.text(this, "未连接 Wi-Fi\n暂无法使用手机扫码管理", 15f, p.text2).apply {
-                    gravity = Gravity.CENTER
-                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24); bottomMargin = dp(16) })
             }
+            populateQr(true)
             content.addView(qrCard, LinearLayout.LayoutParams(dp(300), -2).apply { leftMargin = dp(40) })
         }
         setContentView(ScrollView(this).apply {
@@ -383,6 +404,16 @@ class ParentActivity : Activity() {
         lateinit var btnCount: Button
         lateinit var btnSession: Button
         lateinit var btnDaily: Button
+        lateinit var btnWindow: Button
+
+        // 预设允许时段：全天 / 8-21点（晚9点禁看）/ 8-20:30 / 8-20点
+        data class WinPreset(val allDay: Boolean, val start: String, val end: String, val label: String)
+        val winPresets = listOf(
+            WinPreset(true, "08:00", "21:00", "全天"),
+            WinPreset(false, "08:00", "21:00", "8-21点"),
+            WinPreset(false, "08:00", "20:30", "8-20:30"),
+            WinPreset(false, "08:00", "20:00", "8-20点")
+        )
 
         fun refreshRules() {
             val c = DeviceRuntime.store.config()
@@ -390,10 +421,15 @@ class ParentActivity : Activity() {
             val qCount = c.optInt("questionsPerRound", 5)
             val sess = c.optInt("sessionMinutes", 10)
             val daily = c.optInt("dailyMinutes", 40)
+            val allDay = c.optBoolean("allDay", true)
+            val wStart = c.optString("windowStart", "08:00")
+            val wEnd = c.optString("windowEnd", "21:00")
+            val winLabel = if (allDay) "全天" else winPresets.firstOrNull { !it.allDay && it.start == wStart && it.end == wEnd }?.label ?: "$wStart-$wEnd"
             btnTts.text = "读题：${if (tts) "开" else "关"}"
             btnCount.text = "每组：$qCount 题"
             btnSession.text = "解锁：$sess 分"
             btnDaily.text = "上限：${if (daily >= 480) "不限" else "${daily}分"}"
+            btnWindow.text = "时段：$winLabel"
             refreshStatus()
         }
 
@@ -413,7 +449,21 @@ class ParentActivity : Activity() {
         btnCount = TvUi.button(this, "", false) { cycleInt("questionsPerRound", listOf(3, 5, 8, 10), 5) }
         btnSession = TvUi.button(this, "", false) { cycleInt("sessionMinutes", listOf(10, 15, 20, 30, 45, 60), 10) }
         btnDaily = TvUi.button(this, "", false) { cycleInt("dailyMinutes", listOf(30, 40, 60, 90, 120, 480), 40) }
-        addButtonGroup(listOf(btnTts, btnCount, btnSession, btnDaily), 54)
+        btnWindow = TvUi.button(this, "", false) {
+            val c = DeviceRuntime.store.config()
+            val allDay = c.optBoolean("allDay", true)
+            val wStart = c.optString("windowStart", "08:00")
+            val wEnd = c.optString("windowEnd", "21:00")
+            val curIdx = winPresets.indexOfFirst { it.allDay == allDay && (allDay || (it.start == wStart && it.end == wEnd)) }
+            val next = winPresets[(curIdx + 1) % winPresets.size]
+            DeviceRuntime.store.saveConfig(JSONObject()
+                .put("allDay", next.allDay)
+                .put("windowStart", next.start)
+                .put("windowEnd", next.end))
+            GateService.refreshNow()
+            refreshRules()
+        }
+        addButtonGroup(listOf(btnTts, btnCount, btnSession, btnDaily, btnWindow), 54)
         refreshRules()
 
         // 4. 设备与管理

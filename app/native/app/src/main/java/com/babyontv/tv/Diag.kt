@@ -152,10 +152,11 @@ object Diag {
         return out
     }
 
-    @Synchronized
     fun clear(context: Context) {
-        try { dir(context).listFiles()?.forEach { it.delete() } } catch (_: Exception) { }
-        noiseKey = ""; noiseSkipped = 0
+        synchronized(lock) {
+            try { dir(context).listFiles()?.forEach { it.delete() } } catch (_: Exception) { }
+            noiseKey = ""; noiseSkipped = 0
+        }
         Diag.info("Log", "log cleared by parent")
     }
 

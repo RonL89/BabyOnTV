@@ -74,19 +74,17 @@ class GateService : Service() {
         val protecting = awake && monitoring && if (pkg == null) canOverlay else !exempt(pkg, false)
         val reason = status.getString("reason")
         // 解锁 / 任务完成后确保释放所有音频持有者，避免悬浮页收起后仍残留静音或音频焦点。
-        if (!free && !hasGate() && reason.isEmpty() && DeviceRuntime.store.get("review_feedback").isEmpty() &&
+        if (!free && !hasGate() && reason.isEmpty() &&
             DeviceRuntime.store.config().optString("playMode") != "practice" && MediaPause.active) MediaPause.releaseAll(this)
         val settingsBlocked = awake && monitoring && !free && pkg != null && isSettings(pkg) &&
             DeviceRuntime.store.config().optBoolean("blockSettingsDuringControl", true) && !AdminAuth.recentlyVerified()
         val gateReason = if (settingsBlocked) "settings" else reason
-        val pendingFeedback = DeviceRuntime.store.get("review_feedback").isNotEmpty()
-        val feedbackVisible = !free && hasGate() && pendingFeedback
         if (!free) Foreground.learningActivity()?.let {
-            if (reason.isNotEmpty() || pendingFeedback || DeviceRuntime.store.config().optString("playMode") == "practice") MediaPause.pause(it)
+            if (reason.isNotEmpty() || DeviceRuntime.store.config().optString("playMode") == "practice") MediaPause.pause(it)
             else MediaPause.release(it)
         }
-        wasUsing = active && !free && reason.isEmpty() && !feedbackVisible
-        if (!awake || !monitoring || (!settingsBlocked && ((reason.isEmpty() && !feedbackVisible) || (pkg != null && exempt(pkg, false))))) hideAll()
+        wasUsing = active && !free && reason.isEmpty()
+        if (!awake || !monitoring || (!settingsBlocked && (reason.isEmpty() || (pkg != null && exempt(pkg, false))))) hideAll()
         else if (pkg != null && !exempt(pkg, false) && free && !settingsBlocked) hideAll()
         val snapshot = "reason=$gateReason free=$free awake=$awake monitoring=$monitoring pkg=$pkg active=$active gate=${hasGate()} overlay=$canOverlay"
         if (snapshot != lastDiag) { lastDiag = snapshot; Diag.info("Gate", snapshot) }
@@ -105,7 +103,8 @@ class GateService : Service() {
                 // 部分电视会拒绝 overlay，这里再尝试全屏学习页，并留一条可点击的通知。
                 // 自己已经在学习页上时不再重复拉起（否则会每 10 秒重置一次答题）。
                 val nowFallback = SystemClock.elapsedRealtime()
-                if (Foreground.learningActivity() == null && nowFallback - lastFallback > 10_000) {
+                val fallbackGap = if (Build.VERSION.SDK_INT < 26) 3_000L else 10_000L
+                if (Foreground.learningActivity() == null && nowFallback - lastFallback > fallbackGap) {
                     lastFallback = nowFallback
                     try {
                         startActivity(Intent(this, GateActivity::class.java)
@@ -162,7 +161,7 @@ class GateService : Service() {
             val channelId = "botv_gate_alert"
             if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
                 NotificationChannel(channelId, "学习提醒", NotificationManager.IMPORTANCE_HIGH))
-            val pi = PendingIntent.getActivity(this, 2, Intent(this, SettingsActivity::class.java),
+            val pi = PendingIntent.getActivity(this, 2, Intent(this, ParentActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId) else Notification.Builder(this)
             manager.notify(1003, builder.setContentTitle("悬浮窗权限缺失，答题拦截可能已停止")
@@ -184,7 +183,7 @@ class GateService : Service() {
             val channelId = "botv_gate_alert"
             if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
                 NotificationChannel(channelId, "学习提醒", NotificationManager.IMPORTANCE_HIGH))
-            val pi = PendingIntent.getActivity(this, 5, Intent(this, SettingsActivity::class.java),
+            val pi = PendingIntent.getActivity(this, 5, Intent(this, ParentActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId) else Notification.Builder(this)
             manager.notify(1005, builder
@@ -194,19 +193,6 @@ class GateService : Service() {
                 .setContentIntent(pi).setAutoCancel(true).setOnlyAlertOnce(false).build())
             Diag.warn("Gate", "accessibility lost after restart, notified parent")
         } catch (e: Exception) { Diag.error("Gate", "cannot notify accessibility lost", e) }
-    }
-
-    /** Android 7.0+ 请求忽略电池优化（防止厂商 ROM 后台杀服务） */
-    private fun requestIgnoredBatteryOptimization() {
-        if (Build.VERSION.SDK_INT >= 23) {
-            val pm = getSystemService(POWER_SERVICE) as PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                    .setData(Uri.parse("package:$packageName"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                try { startActivity(intent) } catch (_: Exception) { }
-            }
-        }
     }
 
     private fun notifyGateFallback(reason: String) {

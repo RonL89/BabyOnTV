@@ -1,4 +1,4 @@
-/* BabyOnTV 学习页逻辑：答题、锁定、配对、离线语音、更新提示。
+/* BabyOnTV 学习页逻辑：答题、锁定、配对、离线语音（ES5 兼容 Chrome 43+）。
  * 桥接对象 BOTVNative，与原生 DeviceBridge/GateOverlay 的 JS 接口对应。
  */
 (function () {
@@ -7,15 +7,15 @@
   var all = function (selector) { return Array.prototype.slice.call(document.querySelectorAll(selector)); };
   var state = {
     screen: '', round: null, config: {}, learning: {}, busy: false,
-    selected: [], feedback: null, draft: null, lockReason: '',
-    awaiting: false, reviewed: false, review: null, version: 0
+    selected: [], feedback: null, lockReason: '', wasFree: false, lastSelectAt: 0
   };
-  var toastTimer, nextTimer, taps = 0, lastTap = 0, upTaps = 0, lastUpTap = 0;
+  var toastTimer, nextTimer, resumeTimer, taps = 0, lastTap = 0, upTaps = 0, lastUpTap = 0;
 
-  // 统一清理所有定时器，防止状态切换时残留导致 UI 卡死
+  // 统一清理所有定时器，防止状态切换时残留导致 UI 卡死或绕过锁屏
   function hideAllTimers() {
     if (toastTimer) { window.clearTimeout(toastTimer); toastTimer = null; }
     if (nextTimer) { window.clearTimeout(nextTimer); nextTimer = null; }
+    if (resumeTimer) { window.clearTimeout(resumeTimer); resumeTimer = null; }
   }
 
   function nativeCall(name, args) {
@@ -114,10 +114,8 @@
         return;
       }
       state.learning = result.status || state.learning;
+      state.wasFree = !!state.learning.free;
       pill();
-      if (result.pending) return pending(result.reviewId);
-      if (result.reviewed) return reviewed(result);
-      state.awaiting = false; state.reviewed = false;
       if (result.blocked) return lock(result.blocked);
       if (result.free) {
         state.lockReason = '';
@@ -146,13 +144,27 @@
     });
   }
 
+  function renderStars(round) {
+    var box = $('qStars');
+    if (!box) return;
+    if (!round || round.mode === 'practice' || !round.target || round.target > 10) {
+      box.innerHTML = '';
+      return;
+    }
+    var lit = round.mode === 'streak' ? (round.streak || 0) : (round.correct || 0);
+    var html = '';
+    for (var i = 0; i < round.target; i++) {
+      html += '<span class="star-dot' + (i < lit ? ' lit' : '') + '">★</span>';
+    }
+    box.innerHTML = html;
+  }
+
   function renderQuestion() {
     var round = state.round, item = round.question;
     // 记住屏幕上正在显示的这道题，轮询 start() 拿到同一题时不再重画重播
     state.shownRound = round.id + ':' + round.nonce;
-    if (window._pendingInput) { state.draft = { nonce: round.nonce, text: window._pendingInput.text || '', drawing: window._pendingInput.drawing || '' }; window._pendingInput = null; }
-    else if (!state.draft || state.draft.nonce !== round.nonce) state.draft = { nonce: round.nonce, text: '', drawing: '' };
     state.selected = [];
+    state.lastSelectAt = 0;
     updateTouchConfirm();
     $('qText').textContent = item.q;
     $('qIndex').textContent = round.mode === 'streak' ? round.streak : round.mode === 'practice' ? round.answered + 1 : Math.min(round.answered + 1, round.target);
@@ -160,6 +172,7 @@
     $('qMode').textContent = (round.extra ? '加练任务' : round.mode === 'streak' ? '连续答对' : round.mode === 'practice' ? '自由练习' : '本组任务') + ' · ' + new Array((item.difficulty || 2) + 1).join('★');
     $('qPool').textContent = round.extraPool > 0 ? '加练池还剩 ' + round.extraPool + ' 题' : '';
     $('qDots').textContent = round.mode === 'streak' ? '连续答对 ' + round.streak + ' 题' : '';
+    renderStars(round);
     var qLength = (item.q || '').length;
     $('qText').className = 'question' + (qLength > 120 ? ' longer' : qLength > 56 ? ' long' : '');
     // 全屏题目模式：在电视上启用
@@ -169,38 +182,14 @@
     var longest = 0;
     (item.a || []).forEach(function (value) { longest = Math.max(longest, String(value).length); });
     options.className = 'options' + (longest > 18 ? ' wordy' : (longest > 7 || (item.a || []).length > 3 ? ' compact' : ''));
-    if (item.type === 'text' || item.type === 'subjective') {
-      var input = document.createElement('textarea'); input.id = 'writtenAnswer'; input.className = 'written-answer';
-      input.placeholder = item.type === 'subjective' ? '写下您的思路和答案…' : '请输入答案'; input.maxLength = 10000; input.autocomplete = 'off'; input.rows = 4;
-      input.value = state.draft.text;
-      input.oninput = function () { state.draft.text = input.value; };
-      if (isTv()) {
-        // 遥控器无法直接在网页输入框里打字：按 OK 打开原生输入框（可调出系统输入法 / 语音）
-        input.readOnly = true; input.className += ' focusable'; input.setAttribute('data-action', 'type-answer');
-        input.placeholder = '按 OK 键输入答案';
-      }
-      options.appendChild(input);
-      var tools = document.createElement('div'); tools.className = 'input-tools';
-      if (!isTv()) {
-        tools.innerHTML = '<button class="btn btn-ghost focusable" data-action="voice">语音输入</button><button class="btn btn-ghost focusable" data-action="handwrite">手写作答</button>';
-        options.appendChild(tools);
-      }
-      if (state.draft.drawing) {
-        var image = document.createElement('img'); image.className = 'drawing-preview'; image.src = state.draft.drawing; options.appendChild(image);
-        var clear = document.createElement('button'); clear.className = 'btn btn-ghost focusable'; clear.setAttribute('data-action', 'clear-drawing'); clear.textContent = '清除手写'; options.appendChild(clear);
-      }
-      if (isTv()) { var readBtn = document.createElement('button'); readBtn.className = 'btn btn-ghost focusable'; readBtn.setAttribute('data-action', 'read-aloud'); readBtn.textContent = '朗读题目'; options.appendChild(readBtn); }
-      addSubmit(options, '提交答案');
-    } else {
-      item.a.forEach(function (value, index) {
-        var button = document.createElement('button'); button.className = 'option focusable';
-        button.setAttribute('data-opt', index);
-        var letter = document.createElement('span'); letter.className = 'letter'; letter.textContent = String.fromCharCode(65 + index);
-        var label = document.createElement('span'); label.className = 'opt-text'; label.textContent = value;
-        button.appendChild(letter); button.appendChild(label); options.appendChild(button);
-      });
-      if (item.type === 'multiple') addSubmit(options, '确认所选答案');
-    }
+    (item.a || []).forEach(function (value, index) {
+      var button = document.createElement('button'); button.className = 'option focusable';
+      button.setAttribute('data-opt', index);
+      var letter = document.createElement('span'); letter.className = 'letter'; letter.textContent = String.fromCharCode(65 + index);
+      var label = document.createElement('span'); label.className = 'opt-text'; label.textContent = value;
+      button.appendChild(letter); button.appendChild(label); options.appendChild(button);
+    });
+    if (item.type === 'multiple') addSubmit(options, '确认所选答案');
     focusDefault();
   }
   function addSubmit(parent, value) {
@@ -210,7 +199,7 @@
   function updateTouchConfirm() {
     var box = $('touchConfirm');
     if (!box) return;
-    var showBox = !isTv() && state.round && state.round.question && state.round.question.type !== 'multiple' && state.round.question.type !== 'text' && state.round.question.type !== 'subjective' && !state.feedback && state.selected.length > 0;
+    var showBox = !isTv() && state.round && state.round.question && state.round.question.type !== 'multiple' && !state.feedback && state.selected.length > 0;
     box.className = 'touch-confirm' + (showBox ? ' show' : '');
   }
   function choose(index) {
@@ -223,12 +212,14 @@
         el.classList.toggle('selected', state.selected.indexOf(+el.getAttribute('data-opt')) >= 0);
       });
     } else if (!isTv()) {
-      // 平板/手机触屏：第 1 下选中并立即朗读该选项，第 2 下再点已选选项（或点「确认答案」）才提交
+      // 平板/手机触屏：第 1 下选中并立即朗读该选项，350ms 防连点去抖后再点已选选项（或点「确认答案」）提交
       if (state.selected.length === 1 && state.selected[0] === index) {
+        if (Date.now() - state.lastSelectAt < 350) return;
         submit();
         return;
       }
       state.selected = [index];
+      state.lastSelectAt = Date.now();
       all('#qOptions [data-opt]').forEach(function (el) {
         el.classList.toggle('selected', +el.getAttribute('data-opt') === index);
       });
@@ -239,21 +230,28 @@
   }
   function submit() {
     if (state.busy || !state.round) return;
-    var round = state.round, item = round.question, written = $('writtenAnswer');
-    if (written ? (!written.value.trim() && !state.draft.drawing) : !state.selected.length) { toast('请先填写或选择答案'); return; }
+    var round = state.round, item = round.question;
+    if (!state.selected.length) { toast('请先选择答案'); return; }
     state.busy = true;
-    request('/api/quiz/answer', { roundId: round.id, nonce: round.nonce, selections: state.selected, text: written ? written.value : '', drawing: state.draft ? state.draft.drawing : '' }, function (error, result) {
+    request('/api/quiz/answer', { roundId: round.id, nonce: round.nonce, selections: state.selected }, function (error, result) {
       if (error) { state.busy = false; toast(error); return; }
-      if (result.pending) { state.busy = false; pending(result.reviewId); return; }
       if (result.blocked) { state.busy = false; lock(result.blocked); return; }
-      state.learning = result.status; pill();
+      state.learning = result.status; state.wasFree = !!state.learning.free; pill();
       all('#qOptions [data-opt]').forEach(function (el) {
         var i = +el.getAttribute('data-opt');
         if (result.correctIndices.indexOf(i) >= 0) el.className += ' right';
         else if (state.selected.indexOf(i) >= 0) el.className += ' wrong';
       });
       state.feedback = result;
-      showFeedback(result, item, written);
+      if (result.correct && state.round) {
+        renderStars({
+          mode: state.round.mode,
+          target: state.round.target,
+          correct: (state.round.correct || 0) + 1,
+          streak: (state.round.streak || 0) + 1
+        });
+      }
+      showFeedback(result, item);
       var auto = +state.config.autoNextSeconds || 0;
       if (auto > 0) nextTimer = window.setTimeout(proceed, auto * 1000);
     });
@@ -266,18 +264,19 @@
     return String(pool[Math.floor(Math.random() * pool.length)]);
   }
   // 答题结果显示在题目下方，孩子看完后自己按「继续」进入下一题
-  function showFeedback(result, item, written) {
+  function showFeedback(result, item) {
     updateTouchConfirm();
     var box = $('qFeedback'), right = !!result.correct;
     var title = right ? phrase(state.config.praisePhrases, PRAISE) : phrase(state.config.encouragePhrases, ENCOURAGE);
     if (right && state.round && state.round.mode !== 'practice' && result.next && result.next.streak >= 3) title = '连续答对 ' + result.next.streak + ' 题！' + title;
     var answer = '';
     if (!right) {
-      if (written) answer = result.answerText;
-      else answer = (result.correctIndices || []).map(function (i) { return String.fromCharCode(65 + i) + '. ' + (item.a || [])[i]; }).join('　');
+      answer = (result.correctIndices || []).map(function (i) { return String.fromCharCode(65 + i) + '. ' + (item.a || [])[i]; }).join('　');
     }
     box.className = 'feedback show ' + (right ? 'is-right' : 'is-wrong');
     playAudio(right ? 'sfx_correct.mp3' : 'sfx_wrong.mp3');
+    // 答错时在错误提示音后自动播报正确答案语音，帮助低龄儿童加深记忆
+    if (!right && result.correctIndices && result.correctIndices.length > 0) speakOption(result.correctIndices[0]);
     $('fbIcon').textContent = right ? '✓' : '!';
     $('fbTitle').textContent = title;
     $('fbAnswer').textContent = answer ? '正确答案：' + answer : '';
@@ -301,35 +300,23 @@
       state.round = null;
       if (result.passed) {
         if (result.status.reason) { lock(result.status.reason); toast('奖励已保存，达到可用时段后使用'); return; }
-        show('lock'); $('lockTitle').textContent = '任务完成'; icon($('lockIcon'), 'check');
+        show('lock'); state.lockReason = ''; state.wasFree = !!state.learning.free;
+        $('lockTitle').textContent = '任务完成'; icon($('lockIcon'), 'check');
         $('lockDesc').textContent = '已解锁 ' + Math.round(result.rewardMinutes * 10) / 10 + ' 分钟'; $('lockNote').textContent = '';
         $('lockActions').innerHTML = '<button class="btn btn-primary focusable" data-action="resume">开始使用</button>';
         focusDefault();
-        // 解锁后回到解题前正在看的应用，不要跳回桌面
-        window.setTimeout(function () { if (state.screen === 'lock') nativeCall('resumePrevious'); }, 2500);
+        // 解锁后回到解题前正在看的应用，纳入 hideAllTimers 防止期间被远程锁定时误放行
+        resumeTimer = window.setTimeout(function () {
+          resumeTimer = null;
+          if (state.screen === 'lock' && !state.lockReason && !state.learning.reason) nativeCall('resumePrevious');
+        }, 2500);
       } else { toast('本组未通过，再试一组'); start(); }
     } else { state.round = result.next; renderQuestion(); }
-  }
-  function reviewed(result) {
-    state.awaiting = false; state.reviewed = true; state.review = result;
-    show('lock'); icon($('lockIcon'), result.result.correct ? 'check' : 'pencil');
-    $('lockTitle').textContent = '批改完成 · ' + result.score + ' 分';
-    $('lockDesc').textContent = result.feedback || '已保存本次批改结果';
-    $('lockNote').textContent = result.result.correct ? '本题通过' : '查看反馈后继续练习';
-    $('lockActions').innerHTML = '<button class="btn btn-primary focusable" data-action="review-continue">' + (result.result.finished && result.result.passed ? '继续使用' : '继续答题') + '</button>';
-    focusDefault();
-  }
-  function pending(id) {
-    state.awaiting = true; state.reviewed = false;
-    show('lock'); icon($('lockIcon'), 'check'); $('lockTitle').textContent = '答案已保存';
-    $('lockDesc').textContent = '等待家长或 AI 批改，通过后继续任务';
-    $('lockNote').textContent = '';
-    $('lockActions').innerHTML = '<button class="btn btn-primary focusable" data-action="retry">查看批改结果</button><button class="btn btn-ghost focusable" data-action="skip-review">先跳过这题</button>';
-    focusDefault();
   }
   function lock(reason) {
     hideAllTimers();
     state.lockReason = reason;
+    state.wasFree = !!state.learning.free;
     stopAudio();
     show('lock'); state.round = null;
     if (reason === 'settings') {
@@ -431,7 +418,7 @@
     if (!isTv()) return;
     var list = focusables();
     for (var i = 0; i < list.length; i++) {
-      // 电视端默认聚焦第一个选项（A）并入队朗读，底层播放器会在题干读完停顿 1 秒后自动衔接播报
+      // 电视端默认聚焦第一个选项（A）并入队朗读，底层播放器会在题干读完停顿 0.5 秒后自动衔接播报
       if (list[i].hasAttribute('data-opt')) { setFocus(i, false); return; }
     }
     setFocus(0, true);
@@ -459,22 +446,9 @@
     var action = el.getAttribute('data-action');
     if (action === 'submit') submit();
     if (action === 'next') proceed();
-    if (action === 'review-continue' && !state.busy) {
-      state.busy = true;
-      request('/api/quiz/review', { reviewId: state.review.reviewId }, function (error, result) {
-        state.busy = false;
-        if (error) { toast(error); return; }
-        var finished = state.review.result.finished && state.review.result.passed;
-        state.reviewed = false;
-        if (finished && !result.status.reason && result.status.remainingSeconds > 0) nativeCall('resumePrevious');
-        else start();
-      });
-    }
     if (action === 'speak') { if (state.round && state.round.question) speakQuestion(state.round.question, true); }
     if (action === 'permissions' || action === 'password') nativeCall(action === 'permissions' ? 'openPermissions' : 'changePassword');
-    if (action === 'read-aloud') { try { nativeCall('readAloud', [state.round ? state.round.question.q : '']); } catch(e) {} }
     if (action === 'retry') start();
-    if (action === 'skip-review') { request('/api/quiz/skip', {}, function (error, result) { if (error) { toast(error); return; } state.awaiting = false; state.reviewed = false; state.busy = false; start(); }); }
     if (action === 'return-learning') nativeCall('backToQuiz');
     if (action === 'home') nativeCall('exitToLauncher');
     if (action === 'resume') nativeCall('resumePrevious');
@@ -539,7 +513,7 @@
           state.settingsGate = false; start(); return;
         }
         if (wasFree !== !!state.learning.free && state.config.playMode !== 'practice') {
-          window.clearTimeout(nextTimer); state.busy = false; state.awaiting = false; state.reviewed = false;
+          window.clearTimeout(nextTimer); state.busy = false;
           hideFeedback(); start(); return;
         }
         var ov = state.learning.override;
@@ -549,11 +523,10 @@
         if (!state.ovSynced) { state.ovSynced = true; state.ovKey = ovKey; }
         else if (ovKey !== state.ovKey) {
           state.ovKey = ovKey;
-          window.clearTimeout(nextTimer); state.busy = false; state.awaiting = false; state.reviewed = false;
+          window.clearTimeout(nextTimer); state.busy = false;
           hideFeedback(); start(); return;
         }
-        if (state.reviewed || state.feedback) return;
-        if (state.awaiting) { if (!state.learning.awaitingReview) start(); return; }
+        if (state.feedback) return;
         if (state.screen === 'lock' && (state.lockReason !== state.learning.reason || state.wasFree !== !!state.learning.free)) {
           state.wasFree = !!state.learning.free;
           if (!state.learning.reason) start(); else lock(state.learning.reason);
@@ -564,24 +537,12 @@
       });
     }, 2000);
   }
-  window.BOTV_INPUT = function (result, token) {
-    // 原生侧靠这个标记确认注入成功，失败会重试
-    if (token) window.__botvAck = token;
-    if (!state.round) { window._pendingInput = result; return; }
-    state.draft = { nonce: state.round.nonce, text: result.text || '', drawing: result.drawing || '' };
-    window._pendingInput = null;
-    renderQuestion();
-    if (isTv() && state.draft.text) { var list = focusables(); for (var i = 0; i < list.length; i++) if (list[i].getAttribute('data-action') === 'submit') { setFocus(i); break; } }
-  };
-  window.BOTV_UPDATE = function () {};
   window.TV = { move: move, select: function () { activate(); }, back: function () { if (!state.learning.reason && (state.learning.remainingSeconds > 0 || state.learning.freeQuotaSeconds > 0 || state.learning.free)) nativeCall('exitToLauncher'); else toast('现在暂不可用'); }, state: state };
   window.BOTV_RESUME = function () { if (document.readyState === 'complete' && !state.busy && state.screen !== 'pair') route(); };
   // GateService 解锁/收起门禁时调用：重置前端计时器与状态机，防止锁屏页卡死
   window.BOTV_RESET_TIMER = function () {
     hideAllTimers();
     state.busy = false;
-    state.awaiting = false;
-    state.reviewed = false;
     state.feedback = null;
     hideFeedback();
     if (state.screen === 'lock') { state.lockReason = ''; route(); }

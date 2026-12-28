@@ -76,7 +76,8 @@ open class MainActivity : Activity() {
         setContentView(web)
         // 清理缓存 + 版本号 cache-busting，覆盖安装后强制刷新
         web.clearCache(true)
-        web.loadUrl(Prefs.localBase(this) + "#/$page?v=" + BuildConfig.VERSION_CODE)
+        val sep = if ('?' in page) "&" else "?"
+        web.loadUrl(Prefs.localBase(this) + "#/$page${sep}v=" + BuildConfig.VERSION_CODE)
         web.requestFocus()
         webReleased = false
     }

@@ -132,9 +132,13 @@ class LanServer(
     }
 
     private fun route(method: String, path: String, query: String, headers: Map<String, String>, body: String, out: OutputStream, local: Boolean) {
-        val q = if (query.isEmpty()) emptyMap() else query.split("&").associate {
-            val kv = it.split("=", limit = 2)
-            kv[0] to java.net.URLDecoder.decode(kv.getOrElse(1) { "" }, "UTF-8")
+        val q = try {
+            if (query.isEmpty()) emptyMap() else query.split("&").associate {
+                val kv = it.split("=", limit = 2)
+                kv[0] to java.net.URLDecoder.decode(kv.getOrElse(1) { "" }, "UTF-8")
+            }
+        } catch (_: IllegalArgumentException) {
+            return json(out, 400, err("bad_query").put("message", "查询参数编码错误"))
         }
         val deviceAccess = local && headers["x-device-token"] == AdminAuth.deviceToken
         // 导出走的是浏览器原生下载（<a download>），拿不到自定义请求头，令牌只能放查询串
@@ -226,26 +230,11 @@ class LanServer(
                 if (!deviceAccess) return json(out, 403, err("device_only"))
                 return json(out, 200, DeviceRuntime.learning.start())
             }
-            path == "/api/quiz/review" && method == "POST" -> {
-                if (!deviceAccess) return json(out, 403, err("device_only"))
-                return json(out, 200, DeviceRuntime.learning.acknowledgeReview(JSONObject(body).getString("reviewId")))
-            }
-            path == "/api/quiz/skip" && method == "POST" -> {
-                if (!deviceAccess) return json(out, 403, err("device_only"))
-                return json(out, 200, DeviceRuntime.learning.skipPending())
-            }
             path == "/api/quiz/answer" && method == "POST" -> {
                 if (!deviceAccess) return json(out, 403, err("device_only"))
                 val result = DeviceRuntime.learning.answer(JSONObject(body))
                 Diag.info("Quiz", "answer correct=${result.optBoolean("correct")} finished=${result.optBoolean("finished")} reward=${result.optDouble("rewardMinutes", 0.0)}")
                 return json(out, 200, result)
-            }
-            path == "/api/event" && method == "POST" -> {
-                val payload = try { JSONObject(body) } catch (e: Exception) { JSONObject() }
-                val type = payload.optString("type")
-                if (type != "study") return json(out, 403, err("event_managed_by_device"))
-                store.logEvent(type, payload)
-                return json(out, 200, JSONObject().put("ok", true))
             }
         }
         } catch (e: Exception) {

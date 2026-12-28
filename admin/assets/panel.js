@@ -245,7 +245,8 @@
     if (!st) return { title: '读取中', desc: '' };
     if (st.free) {
       if (st.override && st.override.mode === 'indefinite') return { title: '管控已关闭', desc: '当前不限制观看时间，随时可点「恢复规则」。' };
-      return { title: '临时解锁中', desc: '家长已临时放行，到期后自动恢复管控。' };
+      if (st.override && st.override.mode === 'unlock') return { title: '临时解锁中', desc: '家长已临时放行，到期后自动恢复管控。' };
+      return { title: '自由时段', desc: '当前处于自由使用时段，不限制观看时间。' };
     }
     if (st.reason === 'locked') return { title: '已手动锁定', desc: '电视已锁定，点击解锁或恢复规则即可解除。' };
     if (st.reason === 'quota') return { title: '今日时长已用完', desc: '今天已达到设定上限，可临时解锁放行。' };
@@ -277,9 +278,12 @@
         }, function (e) { toast(e.message, 'bad'); });
       }
 
-      host.appendChild(el('div', { class: 'page-h' }, [
-        el('h1', { class: 'page-title' }, ['控制']),
-        el('div', { class: 'page-sub' }, ['查看设备状态并一键管控'])
+      host.appendChild(el('div', { class: 'page-h', style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;' }, [
+        el('div', {}, [
+          el('h1', { class: 'page-title' }, ['控制']),
+          el('div', { class: 'page-sub' }, ['查看设备状态并一键管控'])
+        ]),
+        el('button', { type: 'button', class: 'btn ghost', onclick: function () { loadControl(host); toast('已刷新', 'ok'); } }, ['刷新'])
       ]));
 
       host.appendChild(el('div', { class: 'card hero' }, [
