@@ -29,7 +29,7 @@ object AudioPlayer {
     /** 积压上限：遥控器连按方向键时避免语音排成长队 */
     private const val MAX_QUEUE = 6
     /** 题干读完后自动衔接播报选项前的自然停顿（毫秒） */
-    private const val OPTION_AFTER_STEM_DELAY_MS = 1000L
+    private const val OPTION_AFTER_STEM_DELAY_MS = 500L
 
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -168,7 +168,7 @@ object AudioPlayer {
                         Diag.info("Audio", "play done file=" + filename + " queued=" + queue.size)
                         try { mp.release() } catch (_: Exception) { }
                         if (queue.isNotEmpty() && isForeground(filename) && !isForeground(queue[0])) {
-                            // 题干读完后停顿 1 秒再自动播报当前选中的选项，听感更自然；停顿期间按键随时可打断
+                            // 题干读完后停顿 0.5 秒再自动播报当前选中的选项，听感更自然；停顿期间按键随时可打断
                             current = ""
                             currentFile = ""
                             speaking = false
