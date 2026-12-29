@@ -42,6 +42,20 @@ object DeviceRuntime {
         WebShell.Companion.PrefsHolder.baseUrl = Prefs.localBase(app)
     }
 
+    @Synchronized
+    fun ensureServerAlive(context: Context) {
+        ensure(context)
+        val s = server ?: return
+        if (!s.isAlive()) {
+            Diag.warn("App", "LanServer not alive, restarting")
+            s.start()
+            if (s.boundPort > 0) {
+                Prefs.setLocalPort(context.applicationContext, s.boundPort)
+                WebShell.Companion.PrefsHolder.baseUrl = Prefs.localBase(context.applicationContext)
+            }
+        }
+    }
+
     fun connection(context: Context): org.json.JSONObject {
         ensure(context)
         return org.json.JSONObject().put("ip", server?.localIp() ?: "")

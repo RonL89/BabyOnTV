@@ -45,8 +45,11 @@ class LanServer(
     /** 最大尝试端口数（8099~8118 共 20 个端口） */
     private val maxPortAttempts = 20
 
+    fun isAlive(): Boolean = running && socket?.isClosed == false
+
     fun start() {
-        if (running) return
+        if (isAlive()) return
+        running = false
         boundPort = bindAvailablePort(port, maxPortAttempts)
         if (boundPort < 0) {
             Diag.error("HTTP", "LanServer 无法绑定任何端口 $port~${port + maxPortAttempts - 1}")
@@ -54,9 +57,23 @@ class LanServer(
         }
         Diag.info("HTTP", "LanServer listening on $boundPort")
         running = true
-        val listen = socket ?: return
         Thread {
             while (running) {
+                val listen = socket
+                if (listen == null || listen.isClosed) {
+                    if (!running) break
+                    Diag.warn("HTTP", "LanServer socket closed unexpectedly, rebinding...")
+                    val newPort = bindAvailablePort(port, maxPortAttempts)
+                    if (newPort > 0) {
+                        boundPort = newPort
+                        Prefs.setLocalPort(context, newPort)
+                        WebShell.Companion.PrefsHolder.baseUrl = Prefs.localBase(context)
+                        Diag.info("HTTP", "LanServer rebound on $newPort")
+                    } else {
+                        try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
+                    }
+                    continue
+                }
                 try {
                     val client = listen.accept()
                     try {
@@ -65,7 +82,7 @@ class LanServer(
                         try { client.close() } catch (_: Exception) { }
                     }
                 } catch (e: Exception) {
-                    if (running) Thread.sleep(50)
+                    if (running) try { Thread.sleep(100) } catch (_: InterruptedException) { break }
                 }
             }
         }.apply { isDaemon = true }.start()

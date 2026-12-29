@@ -46,7 +46,8 @@ class GateOverlay(
             if (Build.VERSION.SDK_INT < 26) created.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
             web = created
         }
-        val needLoad = !reused || reason != currentReason
+        val curUrl = view.url
+        val needLoad = !reused || reason != currentReason || curUrl.isNullOrEmpty() || !curUrl.startsWith(Prefs.localBase(context))
         currentReason = reason
         val params = WindowManager.LayoutParams(-1, -1, windowType,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.OPAQUE)
