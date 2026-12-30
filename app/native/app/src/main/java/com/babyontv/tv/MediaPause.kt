@@ -1,6 +1,8 @@
 package com.babyontv.tv
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
@@ -11,6 +13,7 @@ object MediaPause {
     private val listener = AudioManager.OnAudioFocusChangeListener { }
     private val owners = mutableSetOf<Context>()
     private var holding = false
+    private var focusRequest: AudioFocusRequest? = null
     private var muted = false
     private var attempts = 0
     private var lastKey = 0L
@@ -19,6 +22,22 @@ object MediaPause {
     val active: Boolean get() = owners.isNotEmpty()
     /** 音乐流当前是否被本模块静音（用于语音播放诊断与协作） */
     fun isMuted(): Boolean = muted
+
+    /** 强制静音媒体流期间拦截物理音量键，直接调节答题语音通道音量，避免解除后台视频静音 */
+    fun handleVolumeKey(context: Context, event: KeyEvent): Boolean {
+        if (!muted) return false
+        val dir = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> AudioManager.ADJUST_RAISE
+            KeyEvent.KEYCODE_VOLUME_DOWN -> AudioManager.ADJUST_LOWER
+            else -> return false
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            try {
+                audio(context)?.adjustStreamVolume(AudioPlayer.fallbackStream(), dir, AudioManager.FLAG_SHOW_UI)
+            } catch (_: Throwable) { }
+        }
+        return true
+    }
 
     private fun audio(context: Context) = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private fun prefs(context: Context) = context.getSharedPreferences("botv", Context.MODE_PRIVATE)
@@ -50,24 +69,37 @@ object MediaPause {
             owners.add(context)
             Diag.info("Audio", "pause start volume=$originalVolume muted=$originalMuted api=${Build.VERSION.SDK_INT} music=${audio.isMusicActive}")
             if (audio.isMusicActive) { sendPause(audio); attempts = 1 }
-            holding = audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            holding = if (Build.VERSION.SDK_INT >= 26) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build())
+                    .setOnAudioFocusChangeListener(listener)
+                    .build()
+                focusRequest = req
+                audio.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
         } catch (e: Exception) { android.util.Log.w("BabyOnTV", "Pause media failed", e) }
     }
 
     fun enforce(context: Context) {
         if (!active) return
-        if (AudioPlayer.speaking) return   // 朗读期间不静音，避免压掉答题语音
         val audio = audio(context) ?: return
         try {
-            if (!audio.isMusicActive) return
             if (muted) {
-                // 学习页还在覆盖播放器时，音量键可能解除静音，重新压回去
+                // 已强制静音媒体流（此时答题语音已走独立通道）：若外力顶开媒体静音则立即压回
                 val audible = if (Build.VERSION.SDK_INT >= 23) !audio.isStreamMute(AudioManager.STREAM_MUSIC)
                     else audio.getStreamVolume(AudioManager.STREAM_MUSIC) > 0
                 if (audible) setMuted(audio, true)
                 return
             }
+            // 朗读期间及播完后 2.5 秒内不判定 isMusicActive，避免把答题语音尾音误判成后台视频而误静音
+            if (AudioPlayer.recentlySpeaking()) return
+            if (!audio.isMusicActive) return
             if (SystemClock.elapsedRealtime() - lastKey < 3000) return
             if (attempts < 2) { sendPause(audio); attempts++; return }
             // 先把恢复状态落盘，再去改全局音频状态
@@ -126,8 +158,13 @@ object MediaPause {
         if (active) return
         if (removed) Diag.info("Audio", "release owner, active=false muted=$muted")
         if (restore(context)) muted = false
-        try { if (holding) audio(context)?.abandonAudioFocus(listener) }
-        catch (e: Exception) { android.util.Log.w("BabyOnTV", "Release audio focus failed", e) }
+        try {
+            if (holding) {
+                if (Build.VERSION.SDK_INT >= 26) focusRequest?.let { audio(context)?.abandonAudioFocusRequest(it) }
+                else audio(context)?.abandonAudioFocus(listener)
+            }
+        } catch (e: Exception) { android.util.Log.w("BabyOnTV", "Release audio focus failed", e) }
+        focusRequest = null
         holding = false
         attempts = 0
     }

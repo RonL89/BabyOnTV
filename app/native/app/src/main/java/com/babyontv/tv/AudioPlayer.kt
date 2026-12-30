@@ -4,8 +4,10 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.io.File
 
 /**
@@ -43,6 +45,21 @@ object AudioPlayer {
     @Volatile
     var speaking: Boolean = false
         private set
+
+    /** 上次发声结束时间（elapsedRealtime），避免 isMusicActive 硬件尾音延迟触发误静音 */
+    @Volatile
+    var lastSpokeAt: Long = 0L
+        private set
+
+    fun recentlySpeaking(windowMs: Long = 2500L): Boolean =
+        speaking || (lastSpokeAt > 0L && SystemClock.elapsedRealtime() - lastSpokeAt < windowMs)
+
+    /** 媒体流被强制静音时的独立语音流：TV 或 API<26 走系统流，平板/手机 API 26+ 走无障碍独立语音流 */
+    fun fallbackStream(): Int = if (BuildConfig.FLAVOR == "tv" || Build.VERSION.SDK_INT < 26) {
+        AudioManager.STREAM_SYSTEM
+    } else {
+        AudioManager.STREAM_ACCESSIBILITY
+    }
 
     /** 当前正在播放的文件名（诊断用） */
     @Volatile
@@ -92,6 +109,7 @@ object AudioPlayer {
         synchronized(lock) {
             cancelPendingLocked()
             queue.clear()
+            if (speaking) lastSpokeAt = SystemClock.elapsedRealtime()
             releaseLocked()
             current = ""
             currentFile = ""
@@ -129,13 +147,23 @@ object AudioPlayer {
         val mp = MediaPlayer()
         try {
             try {
-                // 平时走正常 STREAM_MUSIC（遥控器音量键可控、模拟器/电视均有声）；
-                // 仅在 TV 端且后台视频被 MediaPause 强行静音时，临时切到 STREAM_SYSTEM 避开音乐流静音。
-                if (BuildConfig.FLAVOR == "tv" && MediaPause.isMuted()) {
-                    mp.setAudioAttributes(AudioAttributes.Builder()
-                        .setLegacyStreamType(AudioManager.STREAM_SYSTEM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build())
+                // 平时走正常 STREAM_MUSIC（音量键可控、所有设备均有声）；
+                // 仅当后台视频无视暂停键被 MediaPause 强行静音时，切到独立语音通道避开媒体流静音：
+                // - TV / 老系统走 STREAM_SYSTEM；
+                // - 平板 / 手机（API 26+）走 USAGE_ASSISTANCE_ACCESSIBILITY，不受静音/免打扰影响。
+                if (MediaPause.isMuted()) {
+                    if (BuildConfig.FLAVOR == "tv" || Build.VERSION.SDK_INT < 26) {
+                        @Suppress("DEPRECATION")
+                        mp.setAudioAttributes(AudioAttributes.Builder()
+                            .setLegacyStreamType(AudioManager.STREAM_SYSTEM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build())
+                    } else {
+                        mp.setAudioAttributes(AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build())
+                    }
                 } else {
                     mp.setAudioAttributes(AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -165,6 +193,7 @@ object AudioPlayer {
                 synchronized(lock) {
                     if (player === mp) {
                         player = null
+                        lastSpokeAt = SystemClock.elapsedRealtime()
                         Diag.info("Audio", "play done file=" + filename + " queued=" + queue.size)
                         try { mp.release() } catch (_: Exception) { }
                         if (queue.isNotEmpty() && isForeground(filename) && !isForeground(queue[0])) {
@@ -191,6 +220,7 @@ object AudioPlayer {
                 synchronized(lock) {
                     if (player === mp) {
                         player = null
+                        lastSpokeAt = SystemClock.elapsedRealtime()
                         Diag.warn("Audio", "play error file=" + filename + " what=" + what + " extra=" + extra)
                         try { mp.release() } catch (_: Exception) { }
                         advanceLocked()
@@ -202,6 +232,7 @@ object AudioPlayer {
             mp.start()
             player = mp
             speaking = true
+            lastSpokeAt = SystemClock.elapsedRealtime()
             currentFile = filename
             Diag.info("Audio", "play ok file=" + filename + " musicMuted=" + MediaPause.isMuted())
         } catch (t: Throwable) {

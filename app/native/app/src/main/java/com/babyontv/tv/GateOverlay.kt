@@ -40,7 +40,9 @@ class GateOverlay(
         val url = Prefs.localBase(context) + "#/$page"
         val view = web ?: WebShell(context).create("about:blank").also { created ->
             created.addJavascriptInterface(Bridge(), "BOTVNative")
-            created.setOnKeyListener { _, _, event -> remote.handle(created, event) }
+            created.setOnKeyListener { _, _, event ->
+                MediaPause.handleVolumeKey(context, event) || remote.handle(created, event)
+            }
             // 老电视在 WebView 还没 attach 时就开始加载，挂到悬浮层后容易一直是黑屏。
             // 先创建空的 WebView，addView 成功后再 loadUrl；必要时用软件层兜底。
             if (Build.VERSION.SDK_INT < 26) created.setLayerType(View.LAYER_TYPE_SOFTWARE, null)

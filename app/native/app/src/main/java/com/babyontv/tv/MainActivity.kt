@@ -138,6 +138,7 @@ open class MainActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (MediaPause.handleVolumeKey(this, event)) return true
         // 手机 / 平板的回车键交给网页输入框
         if (!DeviceBridge.isTv(this) && event.keyCode == KeyEvent.KEYCODE_ENTER) return super.dispatchKeyEvent(event)
         // TV 端 MENU 键直达原生家长中心（需输密码）
