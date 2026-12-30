@@ -112,10 +112,10 @@ object TvUi {
         }
         lift(this, 1.06f)
         setOnClickListener { action() }
-        // TV 遥控器支持：DPAD 中键/Enter 触发点击
+        // TV 遥控器支持：DPAD 中键/Enter 触发点击（忽略长按连发）
         setOnKeyListener { _, keyCode, event ->
             if (event.action == android.view.KeyEvent.ACTION_DOWN && (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER)) {
-                action()
+                if (event.repeatCount == 0) action()
                 true
             } else false
         }
@@ -170,10 +170,10 @@ object TvUi {
         row.addView(status, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(context, 16) })
         row.addView(text(context, "›", if (tv) 26f else 22f).apply { setTextColor(textStates(p.focusText, p.text3)); isDuplicateParentStateEnabled = true },
             LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(context, 12) })
-        // TV 遥控器支持：DPAD 中键/Enter 触发点击
+        // TV 遥控器支持：DPAD 中键/Enter 触发点击（忽略长按连发）
         row.setOnKeyListener { _, keyCode, event ->
             if (event.action == android.view.KeyEvent.ACTION_DOWN && (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER)) {
-                action()
+                if (event.repeatCount == 0) action()
                 true
             } else false
         }

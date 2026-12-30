@@ -111,6 +111,7 @@
       if (error) {
         show('quiz'); $('qText').textContent = error;
         $('qOptions').innerHTML = '<button class="btn btn-primary focusable" data-action="retry">重试</button>';
+        focusDefault();
         return;
       }
       state.learning = result.status || state.learning;
@@ -130,8 +131,9 @@
       }
       if (result.watching) {
         state.lockReason = '';
+        var availSec = (state.learning.remainingSeconds || 0) + (state.learning.freeQuotaSeconds || 0);
         show('lock'); $('lockTitle').textContent = '已解锁使用时间';
-        $('lockDesc').textContent = '还可以使用 ' + Math.ceil(state.learning.remainingSeconds / 60) + ' 分钟';
+        $('lockDesc').textContent = '还可以使用 ' + Math.max(1, Math.ceil(availSec / 60)) + ' 分钟';
         icon($('lockIcon'), 'check'); $('lockNote').textContent = '';
         $('lockActions').innerHTML = '<button class="btn btn-primary focusable" data-action="home">返回桌面</button>';
         focusDefault(); return;
@@ -243,7 +245,7 @@
         else if (state.selected.indexOf(i) >= 0) el.className += ' wrong';
       });
       state.feedback = result;
-      if (result.correct && state.round) {
+      if (result.correct && state.round && !state.round.extra) {
         renderStars({
           mode: state.round.mode,
           target: state.round.target,
@@ -274,9 +276,19 @@
       answer = (result.correctIndices || []).map(function (i) { return String.fromCharCode(65 + i) + '. ' + (item.a || [])[i]; }).join('　');
     }
     box.className = 'feedback show ' + (right ? 'is-right' : 'is-wrong');
-    playAudio(right ? 'sfx_correct.mp3' : 'sfx_wrong.mp3');
-    // 答错时在错误提示音后自动播报正确答案语音，帮助低龄儿童加深记忆
-    if (!right && result.correctIndices && result.correctIndices.length > 0) speakOption(result.correctIndices[0]);
+    if (right) {
+      playAudio('sfx_correct.mp3');
+    } else if (ttsOn() && result.correctIndices && result.correctIndices.length > 0) {
+      // 答错时顺序播报：「没关系，再想一想」→「正确答案选 C」→ 正确选项内容（如「车」）
+      var ansIdx = result.correctIndices[0];
+      var seq = ['sfx_wrong.mp3'];
+      if (ansIdx >= 0 && ansIdx <= 3) seq.push('sfx_ans_' + ansIdx + '.mp3');
+      var curId = qid(item);
+      if (curId) seq.push(curId + '_opt_' + ansIdx + '.mp3');
+      playAudio(seq.join(','));
+    } else {
+      playAudio('sfx_wrong.mp3');
+    }
     $('fbIcon').textContent = right ? '✓' : '!';
     $('fbTitle').textContent = title;
     $('fbAnswer').textContent = answer ? '正确答案：' + answer : '';
@@ -355,15 +367,15 @@
     try { info = JSON.parse(raw); } catch (e) {}
     if (!info) { nativeCall('openParent'); return; }
     show('pair');
-    if (!info.ip) { $('pairQr').textContent = '请先连接 WiFi'; $('pairUrl').textContent = '暂无局域网地址，学习功能可离线使用'; focusDefault(); return; }
-    var url = 'http://' + info.ip + ':' + info.port + '/admin/';
-    $('pairUrl').textContent = url;
-    $('pairQr').innerHTML = window.qrcode(0, 'L').addData(url).make().createImgTag(8, 4);
-    // 电视上没有浏览器，权限与设置只能走原生入口
+    // 电视上没有浏览器，即使未连 Wi-Fi 也要保留原生「权限与设置」入口
     var acts = $('pairActions');
     if (acts) acts.innerHTML = isTv()
       ? '<button class="btn btn-ghost focusable" data-action="permissions">权限与设置</button>'
       : '';
+    if (!info.ip) { $('pairQr').textContent = '请先连接 WiFi'; $('pairUrl').textContent = '暂无局域网地址，学习功能可离线使用'; focusDefault(); return; }
+    var url = 'http://' + info.ip + ':' + info.port + '/admin/';
+    $('pairUrl').textContent = url;
+    $('pairQr').innerHTML = window.qrcode(0, 'L').addData(url).make().createImgTag(8, 4);
     focusDefault();
   }
   // 深色 / 浅色 / 跟随系统
@@ -450,8 +462,8 @@
     if (action === 'permissions' || action === 'password') nativeCall(action === 'permissions' ? 'openPermissions' : 'changePassword');
     if (action === 'retry') start();
     if (action === 'return-learning') nativeCall('backToQuiz');
-    if (action === 'home') nativeCall('exitToLauncher');
-    if (action === 'resume') nativeCall('resumePrevious');
+    if (action === 'home') { hideAllTimers(); nativeCall('exitToLauncher'); }
+    if (action === 'resume') { hideAllTimers(); nativeCall('resumePrevious'); }
     if (action === 'quiz') { if (state.screen === 'pair') nativeCall('backToQuiz'); else start(); }
   }
   function route() {

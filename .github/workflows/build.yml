@@ -61,7 +61,7 @@ jobs:
                   f = "%s_opt_%d.mp3" % (qid, j)
                   if not os.path.exists("data/audio/" + f):
                       missing.append(f)
-          for f in ("sfx_correct.mp3", "sfx_wrong.mp3"):
+          for f in ("sfx_correct.mp3", "sfx_wrong.mp3", "sfx_ans_0.mp3", "sfx_ans_1.mp3", "sfx_ans_2.mp3", "sfx_ans_3.mp3"):
               if not os.path.exists("data/audio/" + f):
                   missing.append(f)
           total = len([f for f in os.listdir("data/audio") if f.endswith(".mp3")])

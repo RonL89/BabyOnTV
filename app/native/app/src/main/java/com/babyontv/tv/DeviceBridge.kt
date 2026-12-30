@@ -80,18 +80,27 @@ open class DeviceBridge(protected val activity: Activity, private val connection
         }
     }
 
-    /** 网页在 HTTP 局域网环境下拿不到 Clipboard API，交给原生写剪贴板最稳 */
+    /** 网页在 HTTP 局域网环境下拿不到 Clipboard API，交给原生写剪贴板最稳（切主线程兼容 API 21–25） */
     @JavascriptInterface
     fun copyText(value: String): Boolean {
         if (!connectionAllowed) return false
-        return try {
-            val manager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return false
-            manager.setPrimaryClip(android.content.ClipData.newPlainText("BabyOnTV", value))
-            true
-        } catch (e: Exception) {
-            Diag.warn("UI", "copyText failed: ${e.message}")
-            false
+        var ok = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        activity.runOnUiThread {
+            try {
+                val manager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                if (manager != null) {
+                    manager.setPrimaryClip(android.content.ClipData.newPlainText("BabyOnTV", value))
+                    ok = true
+                }
+            } catch (e: Exception) {
+                Diag.warn("UI", "copyText failed: ${e.message}")
+            } finally {
+                latch.countDown()
+            }
         }
+        try { latch.await(1, TimeUnit.SECONDS) } catch (_: InterruptedException) { }
+        return ok
     }
 
     @JavascriptInterface

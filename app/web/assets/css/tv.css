@@ -127,7 +127,7 @@ html[data-mode="light"] .crumb-main { color: #666; }
   margin-left: 4px;
 }
 html[data-mode="light"] .star-dot { color: #d6cfc4; }
-.star-dot.lit { color: #ffb74d; }
+.star-dot.lit, html[data-mode="light"] .star-dot.lit { color: #ffb74d; }
 .counter b { font-size: 26px; color: #ff8a3d; }
 .counter i { font-style: normal; color: #8c95a8; font-size: 18px; margin-left: 2px; }
 
@@ -169,7 +169,8 @@ html[data-mode="light"] .qcard {
 }
 html[data-mode="light"] .speak-btn { background: #f2eee7; border-color: #ddd5c9; color: #333; }
 .speak-btn.focused, .speak-btn:hover { border-color: #ff8a3d; background: #332a24; }
-.speak-btn.playing { border-color: #ff8a3d; background: rgba(255, 138, 61, 0.28); }
+html[data-mode="light"] .speak-btn.focused, html[data-mode="light"] .speak-btn:hover { border-color: #ff8a3d; background: #fff4ec; }
+.speak-btn.playing, html[data-mode="light"] .speak-btn.playing { border-color: #ff8a3d; background: rgba(255, 138, 61, 0.28); }
 
 /* 电视大屏按视口比例大幅放大（适配 720p/1080p/4K 电视，3米外一眼看清且一屏装下绝不跳动） */
 html.tv-device .topbar { padding: 1.8vh 3.5vw; }
@@ -257,7 +258,7 @@ html[data-mode="light"] .option {
 html[data-mode="light"] .option .letter {
   background: #e2dbd0; color: #555;
 }
-.option.selected {
+.option.selected, html[data-mode="light"] .option.selected {
   border-color: #ff9c42;
   background: #332c28;
   box-shadow: 0 0 0 4px rgba(255, 138, 61, 0.42);
@@ -265,7 +266,7 @@ html[data-mode="light"] .option .letter {
   transform: scale(1.02);
 }
 html[data-mode="light"] .option.selected { background: #fff4ec; }
-.option.selected .letter { background: #d95700; color: #ffffff; }
+.option.selected .letter, html[data-mode="light"] .option.selected .letter { background: #d95700; color: #ffffff; }
 .touch-confirm {
   display: none;
   margin-top: 22px;
@@ -289,7 +290,7 @@ html[data-mode="light"] .option.selected { background: #fff4ec; }
 }
 html[data-mode="light"] .touch-confirm-hint { color: #777; }
 .option.right { border-color: #4cc27e !important; background: rgba(76, 194, 126, 0.22) !important; }
-.option.right .letter { background: #4cc27e; color: #fff; }
+.option.right .letter, html[data-mode="light"] .option.right .letter { background: #4cc27e; color: #fff; }
 .option.wrong { border-color: #e0685c !important; background: rgba(224, 104, 92, 0.18) !important; opacity: 0.85; }
 .option.answered { pointer-events: none; }
 
@@ -312,7 +313,7 @@ html[data-mode="light"] .btn-danger.focused {
   background: #e0685c !important;
   color: #ffffff !important;
 }
-.option.focused .letter { background: #d95700; color: #ffffff; }
+.option.focused .letter, html[data-mode="light"] .option.focused .letter { background: #d95700; color: #ffffff; }
 
 .btn {
   border: 2px solid #353e56; border-radius: 14px; outline: none;
@@ -320,8 +321,8 @@ html[data-mode="light"] .btn-danger.focused {
   background: #272e40; color: #f4f6fa; cursor: pointer;
 }
 html[data-mode="light"] .btn { background: #ece7df; border-color: #d8d0c4; color: #1e1e1e; }
-.btn-primary { background: #ff8a3d; border-color: #ff8a3d; color: #fff; }
-.btn-danger { background: #e0685c; border-color: #e0685c; color: #fff; }
+.btn-primary, html[data-mode="light"] .btn-primary { background: #ff8a3d; border-color: #ff8a3d; color: #fff; }
+.btn-danger, html[data-mode="light"] .btn-danger { background: #e0685c; border-color: #e0685c; color: #fff; }
 .btn-ghost { background: transparent; color: #c5ccdb; border-color: #353e56; }
 html[data-mode="light"] .btn-ghost { color: #555; border-color: #ccc; }
 

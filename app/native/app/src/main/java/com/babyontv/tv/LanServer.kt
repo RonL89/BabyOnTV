@@ -22,7 +22,9 @@ class LanServer(
     private val assets: AssetManager,
     private val port: Int = 8099
 ) {
-    private var socket: ServerSocket? = null
+    @Volatile private var socket: ServerSocket? = null
+    private val serverLock = Any()
+    @Volatile private var serverGen = 0
     // 响应一律 Connection: close，浏览器每个请求开一条新连接；它还会预连接几条空连接，
     // 这些空连接要等 soTimeout(8s) 才释放。固定小线程池会被它们占满，后面的真实请求
     // 排队到浏览器超时断开，服务端再往死连接写 → 满屏 Broken pipe。
@@ -48,30 +50,41 @@ class LanServer(
     fun isAlive(): Boolean = running && socket?.isClosed == false
 
     fun start() {
-        if (isAlive()) return
-        running = false
-        boundPort = bindAvailablePort(port, maxPortAttempts)
-        if (boundPort < 0) {
-            Diag.error("HTTP", "LanServer 无法绑定任何端口 $port~${port + maxPortAttempts - 1}")
-            return
+        val myGen: Int
+        synchronized(serverLock) {
+            if (isAlive()) return
+            running = false
+            boundPort = bindAvailablePort(port, maxPortAttempts)
+            if (boundPort < 0) {
+                Diag.error("HTTP", "LanServer 无法绑定任何端口 $port~${port + maxPortAttempts - 1}")
+                return
+            }
+            Diag.info("HTTP", "LanServer listening on $boundPort")
+            running = true
+            myGen = ++serverGen
         }
-        Diag.info("HTTP", "LanServer listening on $boundPort")
-        running = true
         Thread {
-            while (running) {
+            while (running && serverGen == myGen) {
                 val listen = socket
                 if (listen == null || listen.isClosed) {
-                    if (!running) break
-                    Diag.warn("HTTP", "LanServer socket closed unexpectedly, rebinding...")
-                    val newPort = bindAvailablePort(port, maxPortAttempts)
-                    if (newPort > 0) {
-                        boundPort = newPort
-                        Prefs.setLocalPort(context, newPort)
-                        WebShell.Companion.PrefsHolder.baseUrl = Prefs.localBase(context)
-                        Diag.info("HTTP", "LanServer rebound on $newPort")
-                    } else {
-                        try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
+                    if (!running || serverGen != myGen) break
+                    var rebound = false
+                    synchronized(serverLock) {
+                        if (running && serverGen == myGen && (socket == null || socket?.isClosed == true)) {
+                            Diag.warn("HTTP", "LanServer socket closed unexpectedly, rebinding...")
+                            val newPort = bindAvailablePort(port, maxPortAttempts)
+                            if (newPort > 0) {
+                                boundPort = newPort
+                                Prefs.setLocalPort(context, newPort)
+                                WebShell.Companion.PrefsHolder.baseUrl = Prefs.localBase(context)
+                                Diag.info("HTTP", "LanServer rebound on $newPort")
+                                rebound = true
+                            }
+                        } else {
+                            rebound = true
+                        }
                     }
+                    if (!rebound) try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
                     continue
                 }
                 try {
@@ -82,15 +95,19 @@ class LanServer(
                         try { client.close() } catch (_: Exception) { }
                     }
                 } catch (e: Exception) {
-                    if (running) try { Thread.sleep(100) } catch (_: InterruptedException) { break }
+                    if (running && serverGen == myGen) try { Thread.sleep(100) } catch (_: InterruptedException) { break }
                 }
             }
         }.apply { isDaemon = true }.start()
     }
 
     fun stop() {
-        running = false
-        try { socket?.close() } catch (e: Exception) { }
+        synchronized(serverLock) {
+            running = false
+            serverGen++
+            try { socket?.close() } catch (e: Exception) { }
+            socket = null
+        }
     }
 
     /** 从 startPort 开始递增尝试 maxAttempts 个端口，真正绑定并保留 socket，返回绑定端口；全部失败返回 -1 */

@@ -256,8 +256,9 @@
     return { title: '等待答题解锁', desc: '答对题目即可获得观看时间。' };
   }
 
-  function loadControl(host) {
+  function loadControl(host, notifyRefreshed) {
     get('/api/state').then(function (data) {
+      if (notifyRefreshed) toast('已刷新', 'ok');
       app.state = data;
       host.innerHTML = '';
       var st = data.learning || {};
@@ -283,7 +284,7 @@
           el('h1', { class: 'page-title' }, ['控制']),
           el('div', { class: 'page-sub' }, ['查看设备状态并一键管控'])
         ]),
-        el('button', { type: 'button', class: 'btn ghost', onclick: function () { loadControl(host); toast('已刷新', 'ok'); } }, ['刷新'])
+        el('button', { type: 'button', class: 'btn ghost', onclick: function () { loadControl(host, true); } }, ['刷新'])
       ]));
 
       host.appendChild(el('div', { class: 'card hero' }, [

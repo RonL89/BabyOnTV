@@ -41,7 +41,9 @@ async def main():
         kept += 1 + len(q["a"])
     tasks.append(synth("答对了，真棒！", "sfx_correct.mp3"))
     tasks.append(synth("没关系，再想一想", "sfx_wrong.mp3"))
-    kept += 2
+    for i, letter in enumerate(("A", "B", "C", "D")):
+        tasks.append(synth(f"正确答案选{letter}", f"sfx_ans_{i}.mp3"))
+    kept += 6
     await asyncio.gather(*tasks)
     print(f"生成 {kept} 个音频 -> {OUT}")
 

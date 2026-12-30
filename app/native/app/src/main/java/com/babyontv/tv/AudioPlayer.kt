@@ -32,6 +32,10 @@ object AudioPlayer {
     private const val MAX_QUEUE = 6
     /** 题干读完后自动衔接播报选项前的自然停顿（毫秒） */
     private const val OPTION_AFTER_STEM_DELAY_MS = 500L
+    /** 答错反馈音后衔接“正确答案选X”的自然停顿（毫秒） */
+    private const val ANSWER_LABEL_DELAY_MS = 250L
+    /** “正确答案选X”后衔接选项内容的紧凑停顿（毫秒） */
+    private const val ANSWER_CONTENT_DELAY_MS = 120L
 
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -70,6 +74,16 @@ object AudioPlayer {
         if (filename.isEmpty()) return
         synchronized(lock) {
             app = context.applicationContext
+            if (filename.contains(',')) {
+                // 顺序播报序列（如答错后连播 sfx_wrong.mp3,sfx_ans_2.mp3,q_5_opt_2.mp3）
+                val parts = filename.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                if (parts.isEmpty()) return
+                cancelPendingLocked()
+                queue.clear()
+                for (i in 1 until parts.size) queue.add(parts[i])
+                startLocked(parts[0])
+                return
+            }
             if (isForeground(filename)) {
                 // 题干与音效优先：打断当前朗读与等待，丢掉还在排队的旧内容
                 cancelPendingLocked()
@@ -196,8 +210,15 @@ object AudioPlayer {
                         lastSpokeAt = SystemClock.elapsedRealtime()
                         Diag.info("Audio", "play done file=" + filename + " queued=" + queue.size)
                         try { mp.release() } catch (_: Exception) { }
-                        if (queue.isNotEmpty() && isForeground(filename) && !isForeground(queue[0])) {
-                            // 题干读完后停顿 0.5 秒再自动播报当前选中的选项，听感更自然；停顿期间按键随时可打断
+                        val nextDelayMs = when {
+                            queue.isEmpty() -> 0L
+                            filename == "sfx_wrong.mp3" && queue[0].startsWith("sfx_ans_") -> ANSWER_LABEL_DELAY_MS
+                            filename.startsWith("sfx_ans_") && !isForeground(queue[0]) -> ANSWER_CONTENT_DELAY_MS
+                            isForeground(filename) && !isForeground(queue[0]) -> OPTION_AFTER_STEM_DELAY_MS
+                            else -> 0L
+                        }
+                        if (nextDelayMs > 0L) {
+                            // 题干/反馈音读完后自然停顿再播下一段；停顿期间按键随时可打断
                             current = ""
                             currentFile = ""
                             speaking = false
@@ -209,7 +230,7 @@ object AudioPlayer {
                                 }
                             }
                             pendingAdvance = task
-                            mainHandler.postDelayed(task, OPTION_AFTER_STEM_DELAY_MS)
+                            mainHandler.postDelayed(task, nextDelayMs)
                         } else {
                             advanceLocked()
                         }

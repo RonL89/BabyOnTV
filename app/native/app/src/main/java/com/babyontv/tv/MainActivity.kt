@@ -40,7 +40,7 @@ open class MainActivity : Activity() {
         val reason = intent.getStringExtra("reason")
         page = if (this is GateActivity && reason != null && reason != "timeup") "lock?reason=$reason" else "quiz"
         createWeb()
-        GateService.start(this)
+        GateService.ensureRunning(this, "app")
     }
 
     /** 每次回到学习页都检查一次 */
